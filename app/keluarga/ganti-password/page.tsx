@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { changePassword, getToken } from '@/lib/auth';
+import { changePassword, endChatbotSession, getToken } from '@/lib/auth';
 import AuthCard from '@/components/keluarga/AuthCard';
 
 const MIN_LENGTH = 8;
@@ -40,6 +40,7 @@ export default function GantiPasswordPage() {
     setLoading(true);
     try {
       await changePassword(current, password, confirm);
+      await endChatbotSession();
       setDone(true);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan.';
@@ -54,7 +55,7 @@ export default function GantiPasswordPage() {
     return (
       <AuthCard eyebrow="Ruang Keluarga Tenun" title="Password diperbarui">
         <p className="text-sm leading-relaxed text-(--color-text-muted)">
-          Password Anda berhasil diganti.
+          Password Anda berhasil diganti. Jika ingin menggunakan asisten chatbot katalog, silakan keluar lalu login kembali.
         </p>
         <Link
           href="/keluarga/dashboard"

@@ -4,11 +4,10 @@ import TourGuidePageHeading from "@/components/tourguide/TourGuidePageHeading";
 import NavbarDetail from "@/components/layout/NavbarDetail";
 
 export const metadata = {
-  title: "Tour Guide Desa | Desa Adat Tenganan",
-  description: "Kenali para pemandu wisata lokal Desa Adat Tenganan.",
-  alternates: {
-    canonical: "/tour-guide",
-  },
+  title: "Panduan Wisata & Virtual Tour 360° Tenganan",
+  description:
+    "Jelajahi peta interaktif, rute kunjungan, dan Virtual Tour 360° kawasan Desa Adat Tenganan Pegringsingan sebelum berkunjung langsung ke Bali.",
+  alternates: { canonical: "/tour-guide" },
 };
 
 export default async function TourGuidePage() {

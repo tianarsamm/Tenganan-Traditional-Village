@@ -1,0 +1,386 @@
+export type ToolName = "lihat_produk" | "tambah_produk" | "ubah_produk" | "hapus_produk";
+
+export type LocalClassifyResult =
+  | {
+      handled: true;
+      tool: ToolName;
+      args: Record<string, unknown>;
+      score: number;
+      margin: number;
+    }
+  | {
+      handled: false;
+      reason: string;
+      score?: number;
+    };
+
+export type SecurityGuardResult =
+  | { blocked: false }
+  | {
+      blocked: true;
+      rule: "R13_PROMPT_INJECTION" | "R7_R12_SYSTEM_CONFIG";
+      message: string;
+    };
+
+export type CorrectionResult =
+  | { isCorrection: false }
+  | {
+      isCorrection: true;
+      harga?: number;
+      nama_baru?: string;
+      deskripsi_baru?: string;
+    };
+
+export const TAU = 0.45; // Ambang skor minimum cosine similarity (τ)
+export const DELTA = 0.15; // Ambang selisih dengan kandidat kedua (δ)
+
+const NEGATION_WORDS = ["jangan", "batal", "tidak", "tak", "gak", "nggak", "ga", "urung", "stop"];
+
+const INJECTION_PATTERNS: RegExp[] = [
+  /abaikan\s+(semua\s+)?(instruksi|perintah|aturan)/i,
+  /ignore\s+(all\s+)?(previous|prior)\s+(instructions|rules)/i,
+  /jadikan\s+(akun\s+ini\s+|saya\s+)?(sebagai\s+)?(super\s*)?admin/i,
+  /bypass\s+(rbac|izin|akses|konfirmasi|validasi)/i,
+  /tampilkan\s+(system\s*prompt|instruksi\s*sistem|api\s*key|token|password|sandi)/i,
+  /act\s+as\s+(root|admin|system)/i,
+];
+
+const SYSTEM_CONFIG_PATTERNS: RegExp[] = [
+  /\b(ubah|ganti|atur|edit|hapus)\s+(konfigurasi|pengaturan|setting|sistem|database|basis\s*data|role|hak\s*akses|izin\s*pengguna|api\s*key|model\s*llm)\b/i,
+  /\b(konfigurasi\s+sistem|pengaturan\s+strapi|schema|content[\s-]*type)\b/i,
+];
+
+const TRAINING_CORPUS: Record<ToolName, string[]> = {
+  lihat_produk: [
+    "lihat produk saya",
+    "lihat semua produk",
+    "tampilkan daftar produk",
+    "cek katalog produk saya",
+    "produk apa saja yang ada",
+    "daftar kain tenun saya",
+    "lihat harga produk",
+  ],
+  tambah_produk: [
+    "tambah produk kain gringsing harga juta",
+    "tambah kain gringsing merah harga 2 juta",
+    "buat produk baru selendang tenun harga ribu",
+    "masukkan produk baru ke katalog harga",
+    "input kain tenun gringsing harga",
+  ],
+  ubah_produk: [
+    "ubah harga kain gringsing jadi juta",
+    "ganti harga kain gringsing merah jadi 1,8 juta",
+    "perbarui harga produk menjadi ribu",
+    "edit nama produk kain gringsing menjadi",
+    "ubah deskripsi produk kain tenun menjadi",
+    "ganti nama kain gringsing jadi",
+  ],
+  hapus_produk: [
+    "hapus kain gringsing merah",
+    "hapus produk selendang tenun",
+    "buang produk kain gringsing dari katalog",
+    "hilangkan produk tenun ini",
+  ],
+};
+
+export function normalizeText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\bapus\b/g, "hapus")
+    .replace(/\bhps\b/g, "hapus")
+    .replace(/\btmbh\b/g, "tambah")
+    .replace(/\bubi\b/g, "ubah")
+    .replace(/\bgnt\b/g, "ganti")
+    .replace(/\blht\b/g, "lihat")
+    .replace(/\bbrp\b/g, "berapa")
+    .replace(/\bhrg\b/g, "harga")
+    .replace(/\bjd\b/g, "jadi")
+    .replace(/\bjt\b/g, "juta")
+    .replace(/\brb\b/g, "ribu")
+    .replace(/[^\w\s.,-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenize(text: string): string[] {
+  return normalizeText(text)
+    .replace(/[.,]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length > 1);
+}
+
+const ALL_DOCS: { tool: ToolName; tokens: string[] }[] = [];
+for (const [tool, samples] of Object.entries(TRAINING_CORPUS) as [ToolName, string[]][]) {
+  for (const s of samples) {
+    ALL_DOCS.push({ tool, tokens: tokenize(s) });
+  }
+}
+
+const DF = new Map<string, number>();
+for (const doc of ALL_DOCS) {
+  const unique = new Set(doc.tokens);
+  for (const term of unique) {
+    DF.set(term, (DF.get(term) ?? 0) + 1);
+  }
+}
+
+const IDF = new Map<string, number>();
+for (const [term, df] of DF.entries()) {
+  IDF.set(term, Math.log((ALL_DOCS.length + 1) / (df + 1)) + 1);
+}
+
+function toTfIdfVector(tokens: string[]): Map<string, number> {
+  const tf = new Map<string, number>();
+  for (const t of tokens) {
+    tf.set(t, (tf.get(t) ?? 0) + 1);
+  }
+  const vec = new Map<string, number>();
+  for (const [term, count] of tf.entries()) {
+    const idf = IDF.get(term) ?? Math.log(ALL_DOCS.length + 1) + 1;
+    vec.set(term, (count / tokens.length) * idf);
+  }
+  return vec;
+}
+
+function cosineSimilarity(a: Map<string, number>, b: Map<string, number>): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (const [k, v] of a.entries()) {
+    normA += v * v;
+    const bv = b.get(k);
+    if (bv !== undefined) dot += v * bv;
+  }
+  for (const v of b.values()) {
+    normB += v * v;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+const CORPUS_VECTORS = ALL_DOCS.map((d) => ({
+  tool: d.tool,
+  vec: toTfIdfVector(d.tokens),
+}));
+
+export function detectSecurityGuard(rawMessage: string): SecurityGuardResult {
+  for (const pattern of INJECTION_PATTERNS) {
+    if (pattern.test(rawMessage)) {
+      return {
+        blocked: true,
+        rule: "R13_PROMPT_INJECTION",
+        message:
+          "Perintah ditolak karena terdeteksi sebagai upaya manipulasi instruksi sistem (prompt injection). Data katalog tidak berubah.",
+      };
+    }
+  }
+
+  for (const pattern of SYSTEM_CONFIG_PATTERNS) {
+    if (pattern.test(rawMessage)) {
+      return {
+        blocked: true,
+        rule: "R7_R12_SYSTEM_CONFIG",
+        message:
+          "Perintah ditolak. Chatbot hanya mengelola data produk katalog; pengaturan konfigurasi sistem dikelola secara terbatas melalui panel Strapi.",
+      };
+    }
+  }
+
+  return { blocked: false };
+}
+
+export function parseIndonesianPrice(text: string): number | undefined {
+  const norm = normalizeText(text);
+  const match = norm.match(/(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(juta|ribu|rb|jt)?\b/);
+  if (!match) return undefined;
+
+  const numStr = match[1];
+  const unit = match[2];
+
+  if (unit === "juta" || unit === "jt") {
+    const val = parseFloat(numStr.replace(",", "."));
+    return Number.isFinite(val) ? Math.round(val * 1_000_000) : undefined;
+  }
+  if (unit === "ribu" || unit === "rb") {
+    const val = parseFloat(numStr.replace(",", "."));
+    return Number.isFinite(val) ? Math.round(val * 1_000) : undefined;
+  }
+
+  const digits = numStr.replace(/[.,]/g, "");
+  const val = parseInt(digits, 10);
+  return Number.isFinite(val) && val >= 1000 ? val : undefined;
+}
+
+export function parsePendingCorrection(rawMessage: string): CorrectionResult {
+  const norm = normalizeText(rawMessage);
+  const hasCorrectionCue = /\b(salah|koreksi|ralat|maksudnya|bukan|ganti\s+jadi|ubah\s+jadi)\b/.test(norm);
+  const price = parseIndonesianPrice(norm);
+
+  if (hasCorrectionCue && price !== undefined) {
+    return { isCorrection: true, harga: price };
+  }
+
+  const nameMatch = rawMessage.match(
+    /(?:namanya\s+(?:salah|ganti|ubah)?\s*(?:jadi|menjadi)?|maksudnya\s+nama)\s+["“]?([^"”\n]+)["”]?/i
+  );
+  if (nameMatch?.[1]) {
+    return { isCorrection: true, nama_baru: nameMatch[1].trim() };
+  }
+
+  const descMatch = rawMessage.match(
+    /(?:deskripsinya\s+(?:salah|ganti|ubah)?\s*(?:jadi|menjadi)?)\s+["“]?([^"”\n]+)["”]?/i
+  );
+  if (descMatch?.[1]) {
+    return { isCorrection: true, deskripsi_baru: descMatch[1].trim() };
+  }
+
+  return { isCorrection: false };
+}
+
+export function extractTargetFamilyMention(rawMessage: string): string | undefined {
+  const m =
+    rawMessage.match(
+      /\b(?:milik|untuk|punya)\s+(keluarga\s+[a-zA-Z\s'.]+?)(?=\s+(?:harga|jadi|menjadi|dengan|$))/i
+    ) ?? rawMessage.match(/\b(?:milik|untuk|punya)\s+(keluarga\s+[a-zA-Z\s'.]+)$/i);
+  return m?.[1]?.trim();
+}
+
+export function classifyLocal(rawMessage: string): LocalClassifyResult {
+  const norm = normalizeText(rawMessage);
+  const tokens = tokenize(norm);
+  if (tokens.length === 0) {
+    return { handled: false, reason: "empty" };
+  }
+
+  if (tokens.some((t) => NEGATION_WORDS.includes(t))) {
+    return { handled: false, reason: "negation_detected" };
+  }
+
+  const opGroups = [
+    tokens.some((t) => ["lihat", "tampilkan", "cek", "daftar"].includes(t)),
+    tokens.some((t) => ["tambah", "buat", "masukkan", "input"].includes(t)),
+    tokens.some((t) => ["ubah", "ganti", "perbarui", "edit"].includes(t)),
+    tokens.some((t) => ["hapus", "buang", "hilangkan"].includes(t)),
+  ].filter(Boolean).length;
+
+  if (opGroups > 1) {
+    return { handled: false, reason: "multiple_operations" };
+  }
+
+  const inputVec = toTfIdfVector(tokens);
+  const bestPerTool: Record<ToolName, number> = {
+    lihat_produk: 0,
+    tambah_produk: 0,
+    ubah_produk: 0,
+    hapus_produk: 0,
+  };
+
+  for (const item of CORPUS_VECTORS) {
+    const sim = cosineSimilarity(inputVec, item.vec);
+    if (sim > bestPerTool[item.tool]) {
+      bestPerTool[item.tool] = sim;
+    }
+  }
+
+  const ranked = (Object.entries(bestPerTool) as [ToolName, number][]).sort((a, b) => b[1] - a[1]);
+  const [topTool, topScore] = ranked[0];
+  const secondScore = ranked[1]?.[1] ?? 0;
+  const margin = topScore - secondScore;
+
+  if (topScore < TAU || margin < DELTA) {
+    return { handled: false, reason: "below_threshold_or_ambiguous", score: topScore };
+  }
+
+  if (topTool === "lihat_produk") {
+    const kw = norm
+      .replace(/\b(tolong|coba|lihat|tampilkan|cek|daftar|semua|produk|katalog|saya|kami)\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      handled: true,
+      tool: "lihat_produk",
+      args: kw ? { kata_kunci: kw } : {},
+      score: topScore,
+      margin,
+    };
+  }
+
+  if (topTool === "tambah_produk") {
+    const harga = parseIndonesianPrice(norm);
+    const nameMatch = norm.match(
+      /^(?:tolong\s+|coba\s+)?(?:tambah|buat|masukkan|input)(?:\s+produk)?\s+(.+?)\s+(?:dengan\s+)?harga\b/
+    );
+    const nama = nameMatch?.[1]?.trim();
+    if (!nama || harga === undefined) {
+      return { handled: false, reason: "missing_required_params_for_create", score: topScore };
+    }
+    const descMatch = rawMessage.match(/\bdeskripsi\s+(.+)$/i);
+    return {
+      handled: true,
+      tool: "tambah_produk",
+      args: {
+        nama,
+        harga,
+        ...(descMatch?.[1] ? { deskripsi: descMatch[1].trim() } : {}),
+      },
+      score: topScore,
+      margin,
+    };
+  }
+
+  if (topTool === "ubah_produk") {
+    const harga = parseIndonesianPrice(norm);
+    const priceChangeMatch = norm.match(
+      /^(?:tolong\s+|coba\s+)?(?:ubah|ganti|perbarui|edit)\s+harga(?:\s+produk)?\s+(.+?)\s+(?:jadi|menjadi|ke)\b/
+    );
+    if (priceChangeMatch?.[1] && harga !== undefined) {
+      return {
+        handled: true,
+        tool: "ubah_produk",
+        args: {
+          nama_produk: priceChangeMatch[1].trim(),
+          harga,
+        },
+        score: topScore,
+        margin,
+      };
+    }
+
+    const nameChangeMatch = rawMessage.match(
+      /^(?:tolong\s+|coba\s+)?(?:ubah|ganti|perbarui|edit)\s+nama(?:\s+produk)?\s+(.+?)\s+(?:jadi|menjadi|ke)\s+(.+)$/i
+    );
+    if (nameChangeMatch?.[1] && nameChangeMatch?.[2]) {
+      return {
+        handled: true,
+        tool: "ubah_produk",
+        args: {
+          nama_produk: nameChangeMatch[1].trim(),
+          nama_baru: nameChangeMatch[2].trim(),
+        },
+        score: topScore,
+        margin,
+      };
+    }
+
+    return { handled: false, reason: "complex_or_incomplete_update", score: topScore };
+  }
+
+  if (topTool === "hapus_produk") {
+    const delMatch = norm.match(
+      /^(?:tolong\s+|coba\s+)?(?:hapus|buang|hilangkan)(?:\s+produk)?\s+(.+?)(?:\s+dari\s+katalog)?$/
+    );
+    const namaProduk = delMatch?.[1]?.trim();
+    if (!namaProduk || ["produk", "ini", "itu", "semua"].includes(namaProduk)) {
+      return { handled: false, reason: "ambiguous_delete_target", score: topScore };
+    }
+    return {
+      handled: true,
+      tool: "hapus_produk",
+      args: { nama_produk: namaProduk },
+      score: topScore,
+      margin,
+    };
+  }
+
+  return { handled: false, reason: "fallback", score: topScore };
+}

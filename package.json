@@ -6,9 +6,18 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "chatbot:models": "node --env-file=.env.local scripts/list-models.mjs",
+    "chatbot:ping": "node --env-file=.env.local scripts/ping-model.mjs",
+    "chatbot:contract": "node --env-file=.env.local scripts/test-strapi-contract.mjs",
+    "chatbot:test-model": "tsx --env-file=.env.local scripts/test-model.ts",
+    "chatbot:inspect-login": "node --env-file=.env.local scripts/inspect-login.mjs",
+    "chatbot:test-classify": "tsx scripts/test-classify.ts",
+    "chatbot:test-validate": "tsx scripts/test-validate.ts",
+    "chatbot:test-pending": "tsx scripts/test-pending.ts"
   },
   "dependencies": {
+    "@next/third-parties": "^16.4.6",
     "@types/qs": "^6.15.1",
     "next": "16.2.10",
     "qs": "^6.16.0",
@@ -24,6 +33,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }

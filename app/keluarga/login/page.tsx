@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { loginKeluarga, saveToken } from '@/lib/auth';
+import { loginKeluargaLengkap, saveToken } from '@/lib/auth';
 
 export default function LoginKeluargaPage() {
   const router = useRouter();
@@ -19,7 +19,7 @@ export default function LoginKeluargaPage() {
     setLoading(true);
 
     try {
-      const { jwt } = await loginKeluarga(identifier, password);
+      const { jwt } = await loginKeluargaLengkap(identifier, password);
       saveToken(jwt);
       router.push('/keluarga/dashboard');
     } catch (err) {

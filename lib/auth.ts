@@ -142,3 +142,42 @@ export async function changePassword(
   const data = (await res.json()) as StrapiAuthResponse;
   if (data?.jwt) saveToken(data.jwt);
 }
+
+/* ------------------------------------------------------------------ */
+/* Jembatan ke sesi chatbot (cookie httpOnly milik Next.js)            */
+/* ------------------------------------------------------------------ */
+
+// Membuat cookie sesi chatbot. Kegagalan di sini tidak boleh menggagalkan login biasa.
+export async function startChatbotSession(identifier: string, password: string): Promise<boolean> {
+  try {
+    const res = await fetch('/api/session/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, password }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function endChatbotSession(): Promise<void> {
+  try {
+    await fetch('/api/session/logout', { method: 'POST' });
+  } catch {
+    // diabaikan
+  }
+}
+
+// Login lengkap: sesi dashboard (localStorage) + sesi chatbot (cookie)
+export async function loginKeluargaLengkap(identifier: string, password: string) {
+  const data = await loginKeluarga(identifier, password);
+  await startChatbotSession(identifier, password);
+  return data;
+}
+
+// Logout lengkap: hapus sesi dashboard dan sesi chatbot
+export async function logoutLengkap() {
+  logout();
+  await endChatbotSession();
+}

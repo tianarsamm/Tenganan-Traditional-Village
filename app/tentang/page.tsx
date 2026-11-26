@@ -2,12 +2,10 @@ import { getTentangDesa } from "@/data/tentang";
 import TentangPageClient from "./TentangPageClient";
 
 export const metadata = {
-  title: "Tentang Desa Adat Tenganan",
+  title: "Sejarah & Budaya Desa Adat Tenganan Pegringsingan",
   description:
-    "Kenali sejarah, budaya, dan kehidupan masyarakat Desa Adat Tenganan di Karangasem, Bali.",
-  alternates: {
-    canonical: "/tentang",
-  },
+    "Mengenal sejarah, tradisi Bali Aga, sistem sosial, dan warisan budaya tenun ikat ganda Gringsing di Desa Adat Tenganan Pegringsingan, Karangasem.",
+  alternates: { canonical: "/tentang" },
 };
 
 export default async function TentangPage() {
