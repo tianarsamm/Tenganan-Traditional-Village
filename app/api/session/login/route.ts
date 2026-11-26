@@ -5,18 +5,25 @@ export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
-  const { identifier, password } = body ?? {};
-  if (typeof identifier !== "string" || typeof password !== "string" || !identifier || !password) {
-    return NextResponse.json({ message: "Data login tidak lengkap." }, { status: 400 });
+  const rawIdentifier = body?.identifier ?? body?.username;
+  const password = typeof body?.password === "string" ? body.password : undefined;
+
+  if (typeof rawIdentifier !== "string" || !rawIdentifier.trim()) {
+    return NextResponse.json({ message: "Username wajib diisi." }, { status: 400 });
   }
 
-  const r = await loginAndStoreSession(identifier.trim(), password);
+  const r = await loginAndStoreSession(rawIdentifier.trim(), password);
   if (!r.ok) {
     const status = r.status === 400 || r.status === 401 ? 401 : 502;
+    const defaultMsg = password
+      ? "Username atau password salah."
+      : "Username tidak ditemukan atau akun memerlukan password.";
+
     return NextResponse.json(
-      { message: status === 401 ? "Username atau password salah." : "Layanan login tidak tersedia." },
+      { message: status === 401 ? (r.message || defaultMsg) : "Layanan login tidak tersedia." },
       { status }
     );
   }
+
   return NextResponse.json({ ok: true, user: r.user });
 }

@@ -70,17 +70,32 @@ export function clearSession(store: CookieStore) {
   }
 }
 
-/** Login ke Strapi lalu simpan sesi di cookie httpOnly milik Next.js. */
-export async function loginAndStoreSession(identifier: string, password: string) {
-  const res = await fetch(`${strapiUrl()}/api/auth/local`, {
+/** Login ke Strapi (dengan atau tanpa password) lalu simpan sesi di cookie httpOnly milik Next.js. */
+export async function loginAndStoreSession(identifier: string, password?: string) {
+  const isPasswordLogin = typeof password === "string" && password.trim().length > 0;
+
+  const endpoint = isPasswordLogin
+    ? `${strapiUrl()}/api/auth/local`
+    : `${strapiUrl()}/api/auth/username-login`;
+
+  const payload = isPasswordLogin
+    ? { identifier, password }
+    : { username: identifier };
+
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identifier, password }),
+    body: JSON.stringify(payload),
     cache: "no-store",
   });
+
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.jwt) {
-    return { ok: false as const, status: res.status };
+    return {
+      ok: false as const,
+      status: res.status,
+      message: json?.error?.message as string | undefined,
+    };
   }
 
   const sc = readSetCookies(res);
@@ -91,7 +106,12 @@ export async function loginAndStoreSession(identifier: string, password: string)
   }
   return {
     ok: true as const,
-    user: { id: json.user?.id as number, username: json.user?.username as string },
+    user: {
+      id: json.user?.id as number,
+      username: json.user?.username as string,
+      role: json.user?.role as string | undefined,
+      keluarga: json.user?.keluarga ?? null,
+    },
   };
 }
 

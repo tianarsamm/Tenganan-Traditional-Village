@@ -6,7 +6,14 @@ export interface StrapiAuthResponse {
   user: {
     id: number;
     username: string;
-    email: string;
+    email?: string;
+    role?: string;
+    keluarga?: {
+      id: number;
+      documentId: string;
+      slug: string;
+      nama_keluarga_id: string;
+    } | null;
   };
 }
 
@@ -19,6 +26,7 @@ function translateError(message: string | undefined, fallback: string) {
   if (m.includes('incorrect code')) return 'Tautan reset tidak valid atau sudah digunakan. Silakan minta tautan baru.';
   if (m.includes('do not match')) return 'Konfirmasi password tidak cocok.';
   if (m.includes('too many')) return 'Terlalu banyak percobaan. Coba lagi beberapa saat lagi.';
+  if (m.includes('invalid identifier')) return 'Username atau password salah.';
   return message;
 }
 
@@ -31,17 +39,30 @@ async function readErrorMessage(res: Response): Promise<string | undefined> {
   }
 }
 
-export async function loginKeluarga(identifier: string, password: string) {
-  const res = await fetch(`${STRAPI_URL}/api/auth/local`, {
+export async function loginKeluarga(identifier: string, password?: string) {
+  const isPasswordLogin = typeof password === 'string' && password.trim().length > 0;
+
+  const endpoint = isPasswordLogin
+    ? `${STRAPI_URL}/api/auth/local`
+    : `${STRAPI_URL}/api/auth/username-login`;
+
+  const payload = isPasswordLogin
+    ? { identifier: identifier.trim(), password }
+    : { username: identifier.trim() };
+
+  const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ identifier, password }),
+    body: JSON.stringify(payload),
   });
 
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
 
-  if (!res.ok) {
-    throw new Error(data?.error?.message || 'Login gagal. Periksa email dan password.');
+  if (!res.ok || !data?.jwt) {
+    const fallback = isPasswordLogin
+      ? 'Login gagal. Periksa username/email dan password.'
+      : 'Username tidak ditemukan atau akun memerlukan password.';
+    throw new Error(translateError(data?.error?.message, fallback));
   }
 
   return data as StrapiAuthResponse;
@@ -148,12 +169,16 @@ export async function changePassword(
 /* ------------------------------------------------------------------ */
 
 // Membuat cookie sesi chatbot. Kegagalan di sini tidak boleh menggagalkan login biasa.
-export async function startChatbotSession(identifier: string, password: string): Promise<boolean> {
+export async function startChatbotSession(identifier: string, password?: string): Promise<boolean> {
   try {
+    const isPasswordLogin = typeof password === 'string' && password.trim().length > 0;
     const res = await fetch('/api/session/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier, password }),
+      body: JSON.stringify({
+        identifier: identifier.trim(),
+        ...(isPasswordLogin ? { password } : {}),
+      }),
     });
     return res.ok;
   } catch {
@@ -170,7 +195,7 @@ export async function endChatbotSession(): Promise<void> {
 }
 
 // Login lengkap: sesi dashboard (localStorage) + sesi chatbot (cookie)
-export async function loginKeluargaLengkap(identifier: string, password: string) {
+export async function loginKeluargaLengkap(identifier: string, password?: string) {
   const data = await loginKeluarga(identifier, password);
   await startChatbotSession(identifier, password);
   return data;
