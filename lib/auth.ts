@@ -39,16 +39,17 @@ async function readErrorMessage(res: Response): Promise<string | undefined> {
   }
 }
 
-export async function loginKeluarga(identifier: string, password?: string) {
-  const isPasswordLogin = typeof password === 'string' && password.trim().length > 0;
+export async function loginKeluarga(identifier: string, password: string) {
+  const cleanIdentifier = identifier.trim();
+  const isEmail = cleanIdentifier.includes('@');
 
-  const endpoint = isPasswordLogin
+  const endpoint = isEmail
     ? `${STRAPI_URL}/api/auth/local`
     : `${STRAPI_URL}/api/auth/username-login`;
 
-  const payload = isPasswordLogin
-    ? { identifier: identifier.trim(), password }
-    : { username: identifier.trim() };
+  const payload = isEmail
+    ? { identifier: cleanIdentifier, password }
+    : { username: cleanIdentifier, password };
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -59,10 +60,7 @@ export async function loginKeluarga(identifier: string, password?: string) {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok || !data?.jwt) {
-    const fallback = isPasswordLogin
-      ? 'Login gagal. Periksa username/email dan password.'
-      : 'Username tidak ditemukan atau akun memerlukan password.';
-    throw new Error(translateError(data?.error?.message, fallback));
+    throw new Error(translateError(data?.error?.message, 'Username atau password salah.'));
   }
 
   return data as StrapiAuthResponse;
@@ -169,15 +167,14 @@ export async function changePassword(
 /* ------------------------------------------------------------------ */
 
 // Membuat cookie sesi chatbot. Kegagalan di sini tidak boleh menggagalkan login biasa.
-export async function startChatbotSession(identifier: string, password?: string): Promise<boolean> {
+export async function startChatbotSession(identifier: string, password: string): Promise<boolean> {
   try {
-    const isPasswordLogin = typeof password === 'string' && password.trim().length > 0;
     const res = await fetch('/api/session/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         identifier: identifier.trim(),
-        ...(isPasswordLogin ? { password } : {}),
+        password,
       }),
     });
     return res.ok;
@@ -195,7 +192,7 @@ export async function endChatbotSession(): Promise<void> {
 }
 
 // Login lengkap: sesi dashboard (localStorage) + sesi chatbot (cookie)
-export async function loginKeluargaLengkap(identifier: string, password?: string) {
+export async function loginKeluargaLengkap(identifier: string, password: string) {
   const data = await loginKeluarga(identifier, password);
   await startChatbotSession(identifier, password);
   return data;

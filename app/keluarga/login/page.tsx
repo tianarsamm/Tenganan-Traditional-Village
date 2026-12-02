@@ -4,13 +4,14 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Eye, EyeOff } from 'lucide-react';
 import { loginKeluargaLengkap, saveToken } from '@/lib/auth';
 
 export default function LoginKeluargaPage() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [isAdminMode, setIsAdminMode] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -20,10 +21,7 @@ export default function LoginKeluargaPage() {
     setLoading(true);
 
     try {
-      const { jwt } = await loginKeluargaLengkap(
-        identifier.trim(),
-        isAdminMode ? password : ''
-      );
+      const { jwt } = await loginKeluargaLengkap(identifier.trim(), password);
       if (jwt) {
         saveToken(jwt);
       }
@@ -69,56 +67,75 @@ export default function LoginKeluargaPage() {
               Selamat datang
             </p>
             <h2 className="mt-2 text-3xl font-bold text-(--color-text)">
-              {isAdminMode ? 'Masuk Petugas IT Desa' : 'Masuk ke ruang Anda'}
+              Masuk ke ruang Anda
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-(--color-text-muted)">
-              {isAdminMode
-                ? 'Gunakan email atau username serta password Petugas IT Desa.'
-                : 'Cukup masukkan username keluarga Anda untuk mengatur katalog tenun.'}
+              Masukkan username keluarga dan kata sandi untuk mengatur katalog tenun.
             </p>
           </div>
 
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div>
               <label className="mb-2 block text-sm font-medium text-(--color-text)">
-                {isAdminMode ? 'Email atau Username' : 'Username Keluarga'}
+                Username Keluarga
               </label>
               <input
                 type="text"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 required
+                autoComplete="username"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 className="w-full border-b border-(--color-dark)/20 bg-transparent px-0 py-3 text-lg text-(--color-text) outline-none transition-colors placeholder:text-(--color-text-muted)/60 focus:border-(--color-terracotta)"
-                placeholder={isAdminMode ? 'admin@contoh.com' : 'Contoh: keluarga-wayan'}
+                placeholder="Contoh: Bapak Aga"
               />
             </div>
 
-            {isAdminMode && (
-              <div>
-                <label className="mb-2 block text-sm font-medium text-(--color-text)">
-                  Password
-                </label>
+            <div>
+              <label className="mb-2 block text-sm font-medium text-(--color-text)">
+                Kata Sandi
+              </label>
+              <div className="relative">
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className="w-full border-b border-(--color-dark)/20 bg-transparent px-0 py-3 text-(--color-text) outline-none transition-colors placeholder:text-(--color-text-muted)/60 focus:border-(--color-terracotta)"
-                  placeholder="Masukkan password"
+                  autoComplete="current-password"
+                  className="w-full border-b border-(--color-dark)/20 bg-transparent py-3 pl-0 pr-16 text-lg text-(--color-text) outline-none transition-colors placeholder:text-(--color-text-muted)/60 focus:border-(--color-terracotta)"
+                  placeholder="Masukkan kata sandi"
                 />
-                <div className="mt-2 text-right">
-                  <Link
-                    href="/keluarga/lupa-password"
-                    className="text-sm text-(--color-text-muted) transition-colors hover:text-(--color-terracotta)"
-                  >
-                    Lupa password?
-                  </Link>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-1.5 px-2 py-1.5 text-xs font-medium text-(--color-text-muted) transition-colors hover:text-(--color-terracotta)"
+                >
+                  {showPassword ? (
+                    <>
+                      <EyeOff className="h-4 w-4" />
+                      <span>Tutup</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-4 w-4" />
+                      <span>Lihat</span>
+                    </>
+                  )}
+                </button>
               </div>
-            )}
+              <div className="mt-2.5 flex items-center justify-between text-xs text-(--color-text-muted)">
+                <span>Lupa sandi? Hubungi Petugas IT Desa.</span>
+                <Link
+                  href="/keluarga/lupa-password"
+                  className="text-sm text-(--color-text-muted) transition-colors hover:text-(--color-terracotta)"
+                >
+                  Reset via email
+                </Link>
+              </div>
+            </div>
           </div>
 
           {error && (
@@ -143,7 +160,7 @@ export default function LoginKeluargaPage() {
             Kembali ke halaman utama
           </button>
 
-          <div className="mt-6 space-y-3 border-t border-(--color-dark)/10 pt-5 text-center text-sm text-(--color-text-muted)">
+          <div className="mt-6 border-t border-(--color-dark)/10 pt-5 text-center text-sm text-(--color-text-muted)">
             <p>
               Belum punya akun?{' '}
               <Link
@@ -152,21 +169,6 @@ export default function LoginKeluargaPage() {
               >
                 Daftarkan keluarga Anda
               </Link>
-            </p>
-            <p>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAdminMode((prev) => !prev);
-                  setPassword('');
-                  setError('');
-                }}
-                className="text-xs text-(--color-text-muted) underline transition-colors hover:text-(--color-terracotta)"
-              >
-                {isAdminMode
-                  ? 'Kembali ke login keluarga (username saja)'
-                  : 'Masuk sebagai Petugas IT Desa'}
-              </button>
             </p>
           </div>
         </form>

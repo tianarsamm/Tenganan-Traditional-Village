@@ -71,16 +71,18 @@ export function clearSession(store: CookieStore) {
 }
 
 /** Login ke Strapi (dengan atau tanpa password) lalu simpan sesi di cookie httpOnly milik Next.js. */
-export async function loginAndStoreSession(identifier: string, password?: string) {
-  const isPasswordLogin = typeof password === "string" && password.trim().length > 0;
+/** Login ke Strapi (email via /auth/local, username via /auth/username-login) lalu simpan sesi di cookie httpOnly milik Next.js. */
+export async function loginAndStoreSession(identifier: string, password: string) {
+  const cleanIdentifier = identifier.trim();
+  const isEmail = cleanIdentifier.includes('@');
 
-  const endpoint = isPasswordLogin
+  const endpoint = isEmail
     ? `${strapiUrl()}/api/auth/local`
     : `${strapiUrl()}/api/auth/username-login`;
 
-  const payload = isPasswordLogin
-    ? { identifier, password }
-    : { username: identifier };
+  const payload = isEmail
+    ? { identifier: cleanIdentifier, password }
+    : { username: cleanIdentifier, password };
 
   const res = await fetch(endpoint, {
     method: "POST",
