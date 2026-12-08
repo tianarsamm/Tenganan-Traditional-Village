@@ -52,7 +52,6 @@ async function fetchKeluargaProfile(
   products: ProductLite[];
 }> {
   if (targetKeluargaDocId) {
-    // Jalur Petugas IT Desa mendampingi keluarga tertentu
     const raw = await strapiFetch<{
       data?: { documentId?: string; kategori?: ProductLite[]; kategori_tenuns?: ProductLite[] };
     }>(`/api/keluarga-tenuns/${targetKeluargaDocId}?populate=kategori`, jwt);
@@ -68,7 +67,6 @@ async function fetchKeluargaProfile(
     return { keluargaDocId: root.documentId, products };
   }
 
-  // Jalur normal keluarga pengrajin
   const raw = await strapiFetch<KeluargaMeResponse>("/api/keluarga-tenuns/me", jwt);
   const root = raw?.data ?? raw;
   const keluargaDocId = root?.documentId;
@@ -85,7 +83,6 @@ async function fetchKeluargaProfile(
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. Ambil sesi access token (auto-refresh bila kedaluwarsa)
     let jwt = await getAccessToken();
     if (!jwt) {
       return NextResponse.json(
@@ -106,7 +103,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ kind: "error", message: "Pesan tidak boleh kosong." }, { status: 400 });
     }
 
-    // 2. Baca profil keluarga (atau keluarga binaan Petugas IT Desa) & daftar produk terkini dari Strapi
     let profile: { keluargaDocId: string; products: ProductLite[] };
     try {
       profile = await fetchKeluargaProfile(jwt, targetKeluargaDocId || undefined);
@@ -156,7 +152,6 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Jalankan ulang validasi dengan nama produk yang sudah pasti dipilih
       const resolvedArgs = { ...opened.payload.args, nama_produk: selected.nama_id };
       const reval = validateCommand(opened.payload.tool, resolvedArgs, profile.products);
 
@@ -176,12 +171,30 @@ export async function POST(req: NextRequest) {
           summary: reval.action.summary,
         };
       } else if (reval.action.tool === "ubah_produk") {
+        let terjemahan: { nama_en: string; deskripsi_en: string } | undefined;
+        if (reval.action.params.nama_baru || reval.action.params.deskripsi_baru) {
+          const tr = await translateProduct({
+            nama: reval.action.params.nama_baru ?? reval.action.target.nama_id,
+            deskripsi: reval.action.params.deskripsi_baru,
+          });
+          if (!tr.ok) {
+            const res = NextResponse.json({
+              kind: "text",
+              message: `Perubahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`,
+            });
+            clearPendingCookie(res);
+            return res;
+          }
+          terjemahan = tr.data;
+        }
+
         payload = {
           kind: "confirm",
           tool: "ubah_produk",
           target: reval.action.target,
           params: reval.action.params,
           summary: reval.action.summary,
+          ...(terjemahan ? { terjemahan } : {}),
         };
       } else {
         const res = NextResponse.json({ kind: "error", message: "Aksi pilihan tidak valid." });
@@ -194,6 +207,7 @@ export async function POST(req: NextRequest) {
         kind: "confirm",
         summary: payload.summary,
         tool: payload.tool,
+        ...(payload.kind === "confirm" && payload.terjemahan ? { terjemahan: payload.terjemahan } : {}),
       });
       attachPendingCookie(res, token);
       return res;
@@ -226,7 +240,6 @@ export async function POST(req: NextRequest) {
     // 6. Validasi usulan perintah terhadap daftar produk keluarga terkini
     const validation = validateCommand(chosenTool!, chosenArgs ?? {}, profile.products);
 
-    // 6a. Perintah baca (lihat_produk) langsung dijawab tanpa cookie tertunda
     if (validation.ok && validation.kind === "list") {
       const formattedList =
         validation.items.length > 0
@@ -243,12 +256,10 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    // 6b. Perintah tidak valid -> kembalikan pesan error bisnis
     if (!validation.ok && validation.kind === "invalid") {
       return NextResponse.json({ kind: "text", message: validation.message });
     }
 
-    // 6c. Ambigu / saran kemiripan nama -> simpan cookie "choose"
     if (!validation.ok && validation.kind === "choose") {
       const choosePayload: PendingPayload = {
         kind: "choose",
@@ -271,7 +282,6 @@ export async function POST(req: NextRequest) {
     let pendingPayload: PendingPayload;
 
     if (action.tool === "tambah_produk") {
-      // Terjemahan wajib berhasil sebelum menyimpan aksi tertunda
       const tr = await translateProduct({
         nama: action.params.nama,
         deskripsi: action.params.deskripsi,
@@ -292,7 +302,6 @@ export async function POST(req: NextRequest) {
         terjemahan: tr.data,
       };
     } else if (action.tool === "ubah_produk") {
-      // Jika ubah_produk menyertakan nama_baru atau deskripsi_baru, terjemahkan juga
       let terjemahan: { nama_en: string; deskripsi_en: string } | undefined;
       if (action.params.nama_baru || action.params.deskripsi_baru) {
         const tr = await translateProduct({
@@ -326,7 +335,6 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // 8. Simpan aksi tertunda ke cookie terenkripsi (tg_pa) yang terikat ke keluargaDocId
     const { token } = sealPending(pendingPayload, profile.keluargaDocId);
     const res = NextResponse.json({
       kind: "confirm",

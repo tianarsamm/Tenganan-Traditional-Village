@@ -26,10 +26,10 @@ interface KatalogChatbotProps {
   targetKeluargaName?: string;
 }
 
-// 4 Contoh Perintah Sederhana sesuai Tabel 2.7 proposal
 const QUICK_PROMPTS = [
   'lihat produk saya',
-  'tambah kain gringsing merah harga 2 juta',
+  'tambah kain gringsing merah harga 2 juta deskripsi motif klasik pewarna alam',
+  'ubah deskripsi kain gringsing merah menjadi tenun ikat ganda khas Tenganan',
   'ganti harga kain gringsing merah jadi 1,8 juta',
   'hapus kain gringsing merah',
 ];
@@ -43,11 +43,12 @@ export default function KatalogChatbot({
   const [input, setInput] = useState('');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Halo! Seluruh pengelolaan katalog dilakukan lewat percakapan ini — termasuk melihat, menambah, mengubah, menghapus produk, serta mengunggah foto kain tenun (klik ikon foto di kiri kolom ketik).',
+      text: 'Halo! Seluruh pengelolaan katalog dilakukan lewat percakapan ini — termasuk melihat, menambah, mengubah harga/nama/deskripsi, menghapus produk, serta mengunggah foto kain tenun (klik ikon foto di kiri kolom ketik).',
       kind: 'text',
     },
   ]);
@@ -76,6 +77,17 @@ export default function KatalogChatbot({
     setInput(prefill.text);
     inputRef.current?.focus();
   }, [prefill]);
+
+  async function handleCopyMessage(msgId: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(msgId);
+      setTimeout(() => setCopiedId((prev) => (prev === msgId ? null : prev)), 2000);
+    } catch {
+      setInput(text);
+      inputRef.current?.focus();
+    }
+  }
 
   function clearSelectedFiles() {
     setSelectedFiles([]);
@@ -364,11 +376,11 @@ export default function KatalogChatbot({
                 <div className="mt-2.5 border-t border-(--color-dark)/10 pt-2 text-xs text-(--color-text-muted)">
                   <p className="font-medium text-(--color-text)">Terjemahan Inggris (otomatis):</p>
                   <p className="mt-0.5">Nama: {m.terjemahan.nama_en}</p>
-                  {m.terjemahan.deskripsi_en && <p>Deskripsi: {m.terjemahan.deskripsi_en}</p>}
+                  {m.terjemahan.deskripsi_en && <p className="mt-0.5">Deskripsi: {m.terjemahan.deskripsi_en}</p>}
                 </div>
               )}
 
-              {/* Tombol konfirmasi sesuai Tabel 2.5 ("Ya, simpan" & "Batal") */}
+              {/* Tombol konfirmasi */}
               {m.kind === 'confirm' && !m.resolved && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -417,6 +429,32 @@ export default function KatalogChatbot({
                 </div>
               )}
             </div>
+
+            {m.role === 'user' && (
+              <button
+                type="button"
+                onClick={() => handleCopyMessage(m.id, m.text)}
+                title="Salin perintah"
+                className="mt-1 inline-flex items-center gap-1 text-[11px] text-(--color-text-muted) transition-colors hover:text-(--color-terracotta)"
+              >
+                {copiedId === m.id ? (
+                  <>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path d="M20 6L9 17l-5-5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    <span>Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <span>Salin</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         ))}
 
@@ -458,7 +496,7 @@ export default function KatalogChatbot({
         </div>
       )}
 
-      {/* Contoh perintah sederhana sesuai Tabel 2.7 */}
+      {/* Contoh perintah sederhana */}
       {filePreviews.length === 0 && (
         <div className="border-t border-(--color-dark)/10 bg-(--color-card) px-4 py-2.5">
           <p className="mb-1.5 text-[11px] font-medium text-(--color-text-muted)">Contoh perintah:</p>

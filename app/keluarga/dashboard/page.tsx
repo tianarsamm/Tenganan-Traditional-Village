@@ -74,6 +74,11 @@ export default function DashboardKeluargaPage() {
     setMobileTab('chat');
   }
 
+  function handleEditDescriptionForChat(namaId: string) {
+    setPrefill({ text: `Ubah deskripsi ${namaId} menjadi `, seq: Date.now() });
+    setMobileTab('chat');
+  }
+
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-(--color-cream) p-6">
@@ -243,9 +248,29 @@ export default function DashboardKeluargaPage() {
                         <p className="mt-2 text-sm font-semibold text-(--color-text)">
                           Rp {produk.harga.toLocaleString('id-ID')}
                         </p>
+
+                        {/* Deskripsi Lengkap Bahasa Indonesia & Inggris */}
+                        {produk.deskripsi_id || produk.deskripsi_en ? (
+                          <div className="mt-3 space-y-1.5 border-t border-(--color-dark)/10 pt-2.5 text-xs leading-relaxed">
+                            {produk.deskripsi_id && (
+                              <p className="whitespace-pre-line text-(--color-text)">
+                                {produk.deskripsi_id}
+                              </p>
+                            )}
+                            {produk.deskripsi_en && (
+                              <p className="whitespace-pre-line italic text-(--color-text-muted)">
+                                <span className="font-medium not-italic">EN:</span> {produk.deskripsi_en}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="mt-2.5 text-xs italic text-(--color-text-muted)/75">
+                            Belum ada deskripsi produk.
+                          </p>
+                        )}
                       </div>
 
-                      <div className="mt-4 border-t border-(--color-dark)/10 pt-3">
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-(--color-dark)/10 pt-3">
                         <button
                           type="button"
                           onClick={() => handleSelectProductForChat(produk.nama_id)}
@@ -253,6 +278,13 @@ export default function DashboardKeluargaPage() {
                         >
                           <span>Pilih di chat</span>
                           <span aria-hidden="true">&rarr;</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEditDescriptionForChat(produk.nama_id)}
+                          className="text-xs font-medium text-(--color-terracotta) hover:underline"
+                        >
+                          {produk.deskripsi_id ? 'Ubah deskripsi' : '+ Tambah deskripsi'}
                         </button>
                       </div>
                     </div>

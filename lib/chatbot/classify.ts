@@ -31,8 +31,8 @@ export type CorrectionResult =
       deskripsi_baru?: string;
     };
 
-export const TAU = 0.45; // Ambang skor minimum cosine similarity (τ)
-export const DELTA = 0.15; // Ambang selisih dengan kandidat kedua (δ)
+export const TAU = 0.45;
+export const DELTA = 0.15;
 
 const NEGATION_WORDS = ["jangan", "batal", "tidak", "tak", "gak", "nggak", "ga", "urung", "stop"];
 
@@ -73,6 +73,7 @@ const TRAINING_CORPUS: Record<ToolName, string[]> = {
     "perbarui harga produk menjadi ribu",
     "edit nama produk kain gringsing menjadi",
     "ubah deskripsi produk kain tenun menjadi",
+    "tambah deskripsi kain tenun menjadi",
     "ganti nama kain gringsing jadi",
   ],
   hapus_produk: [
@@ -256,18 +257,28 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
     return { handled: false, reason: "negation_detected" };
   }
 
+  // Izinkan pola "tambah deskripsi <produk> menjadi <isi>" agar tidak dianggap bentrok 2 operasi
+  const isAddDescOnly = /^(?:tolong\s+|coba\s+)?tambah\s+deskripsi\b/i.test(rawMessage.trim());
+
+  // Pisahkan bagian ekor deskripsi/nilai baru agar kata kerja di dalam deskripsi tidak memicu false positive multiple_operations
+  const commandHeadNorm = norm
+    .replace(/\bdeskripsi\s+.+$/, "deskripsi")
+    .replace(/\b(?:jadi|menjadi)\s+.+$/, "menjadi");
+  const headTokens = tokenize(commandHeadNorm);
+
   const opGroups = [
-    tokens.some((t) => ["lihat", "tampilkan", "cek", "daftar"].includes(t)),
-    tokens.some((t) => ["tambah", "buat", "masukkan", "input"].includes(t)),
-    tokens.some((t) => ["ubah", "ganti", "perbarui", "edit"].includes(t)),
-    tokens.some((t) => ["hapus", "buang", "hilangkan"].includes(t)),
+    headTokens.some((t) => ["lihat", "tampilkan", "cek", "daftar"].includes(t)),
+    !isAddDescOnly && headTokens.some((t) => ["tambah", "buat", "masukkan", "input"].includes(t)),
+    isAddDescOnly || headTokens.some((t) => ["ubah", "ganti", "perbarui", "edit"].includes(t)),
+    headTokens.some((t) => ["hapus", "buang", "hilangkan"].includes(t)),
   ].filter(Boolean).length;
 
   if (opGroups > 1) {
     return { handled: false, reason: "multiple_operations" };
   }
 
-  const inputVec = toTfIdfVector(tokens);
+  // Hitung skor TF-IDF menggunakan commandHeadNorm agar panjang deskripsi tidak mengencerkan skor intent
+  const inputVec = toTfIdfVector(headTokens.length > 0 ? headTokens : tokens);
   const bestPerTool: Record<ToolName, number> = {
     lihat_produk: 0,
     tambah_produk: 0,
@@ -356,6 +367,22 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
         args: {
           nama_produk: nameChangeMatch[1].trim(),
           nama_baru: nameChangeMatch[2].trim(),
+        },
+        score: topScore,
+        margin,
+      };
+    }
+
+    const descChangeMatch = rawMessage.match(
+      /^(?:tolong\s+|coba\s+)?(?:ubah|ganti|perbarui|edit|tambah|isi)\s+deskripsi(?:\s+produk)?\s+(.+?)\s+(?:jadi|menjadi|ke|dengan)\s+(.+)$/i
+    );
+    if (descChangeMatch?.[1] && descChangeMatch?.[2]) {
+      return {
+        handled: true,
+        tool: "ubah_produk",
+        args: {
+          nama_produk: descChangeMatch[1].trim(),
+          deskripsi_baru: descChangeMatch[2].trim(),
         },
         score: topScore,
         margin,
