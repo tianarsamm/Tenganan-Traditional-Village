@@ -98,12 +98,6 @@ export default function DashboardKeluargaPage() {
             <h1 className="mt-1 text-xl font-bold sm:text-2xl">Halo, {keluarga?.nama_keluarga_id}</h1>
           </div>
           <div className="flex items-center gap-2">
-            <Link
-              href="/keluarga/ganti-password"
-              className="border border-white/20 px-3 py-2 text-sm text-white/75 transition-colors hover:border-(--color-terracotta) hover:text-white"
-            >
-              Ganti password
-            </Link>
             <button
               onClick={async () => {
                 await logoutLengkap();
