@@ -70,7 +70,7 @@ export default function DashboardKeluargaPage() {
   }, [loadData]);
 
   function handleSelectProductForChat(namaId: string) {
-    setPrefill({ text: `Ubah produk ${namaId} `, seq: Date.now() });
+    setPrefill({ text: `Ubah ${namaId} `, seq: Date.now() });
     setMobileTab('chat');
   }
 

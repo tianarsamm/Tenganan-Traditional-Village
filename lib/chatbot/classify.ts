@@ -72,9 +72,11 @@ const TRAINING_CORPUS: Record<ToolName, string[]> = {
     "ganti harga kain gringsing merah jadi 1,8 juta",
     "perbarui harga produk menjadi ribu",
     "edit nama produk kain gringsing menjadi",
+    "ubah nama kain gringsing jadi",
+    "ubah tenun single ikat menjadi tenun double ikat",
+    "ganti produk selendang tenun menjadi kain gringsing",
     "ubah deskripsi produk kain tenun menjadi",
     "tambah deskripsi kain tenun menjadi",
-    "ganti nama kain gringsing jadi",
   ],
   hapus_produk: [
     "hapus kain gringsing merah",
@@ -318,8 +320,8 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
 
   if (topTool === "tambah_produk") {
     const harga = parseIndonesianPrice(norm);
-    const nameMatch = norm.match(
-      /^(?:tolong\s+|coba\s+)?(?:tambah|buat|masukkan|input)(?:\s+produk)?\s+(.+?)\s+(?:dengan\s+)?harga\b/
+    const nameMatch = rawMessage.trim().match(
+      /^(?:tolong\s+|coba\s+)?(?:tambah|tmbh|buat|masukkan|input)(?:\s+produk)?\s+(.+?)\s+(?:dengan\s+)?(?:harga|hrg)\b/i
     );
     const nama = nameMatch?.[1]?.trim();
     if (!nama || harga === undefined) {
@@ -340,9 +342,12 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
   }
 
   if (topTool === "ubah_produk") {
+    const cleanRaw = rawMessage.trim();
     const harga = parseIndonesianPrice(norm);
-    const priceChangeMatch = norm.match(
-      /^(?:tolong\s+|coba\s+)?(?:ubah|ganti|perbarui|edit)\s+harga(?:\s+produk)?\s+(.+?)\s+(?:jadi|menjadi|ke)\b/
+
+    // 1. Ubah harga: "ubah harga [produk] X jadi/menjadi Y"
+    const priceChangeMatch = cleanRaw.match(
+      /^(?:tolong\s+|coba\s+)?(?:ubah|ubi|ganti|gnt|perbarui|edit)\s+(?:harga|hrg)(?:\s+produk)?\s+(.+?)\s+(?:jadi|jd|menjadi|ke)\b/i
     );
     if (priceChangeMatch?.[1] && harga !== undefined) {
       return {
@@ -357,24 +362,9 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
       };
     }
 
-    const nameChangeMatch = rawMessage.match(
-      /^(?:tolong\s+|coba\s+)?(?:ubah|ganti|perbarui|edit)\s+nama(?:\s+produk)?\s+(.+?)\s+(?:jadi|menjadi|ke)\s+(.+)$/i
-    );
-    if (nameChangeMatch?.[1] && nameChangeMatch?.[2]) {
-      return {
-        handled: true,
-        tool: "ubah_produk",
-        args: {
-          nama_produk: nameChangeMatch[1].trim(),
-          nama_baru: nameChangeMatch[2].trim(),
-        },
-        score: topScore,
-        margin,
-      };
-    }
-
-    const descChangeMatch = rawMessage.match(
-      /^(?:tolong\s+|coba\s+)?(?:ubah|ganti|perbarui|edit|tambah|isi)\s+deskripsi(?:\s+produk)?\s+(.+?)\s+(?:jadi|menjadi|ke|dengan)\s+(.+)$/i
+    // 2. Ubah deskripsi: "ubah/tambah deskripsi [produk] X jadi/menjadi Y"
+    const descChangeMatch = cleanRaw.match(
+      /^(?:tolong\s+|coba\s+)?(?:ubah|ubi|ganti|gnt|perbarui|edit|tambah|isi)\s+deskripsi(?:\s+produk)?\s+(.+?)\s+(?:jadi|jd|menjadi|ke|dengan)\s+(.+)$/i
     );
     if (descChangeMatch?.[1] && descChangeMatch?.[2]) {
       return {
@@ -389,15 +379,40 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
       };
     }
 
+    // 3. Ubah nama produk: mendukung baik "ubah nama X menjadi Y" maupun langsung "ubah X menjadi Y"
+    // Pastikan tidak mengandung kata "harga" atau "deskripsi" agar perintah multi-atribut diteruskan ke Gemini
+    const hasPriceOrDescCue = /\b(harga|hrg|deskripsi)\b/i.test(cleanRaw);
+    if (!hasPriceOrDescCue) {
+      const nameChangeMatch = cleanRaw.match(
+        /^(?:tolong\s+|coba\s+)?(?:ubah|ubi|ganti|gnt|perbarui|edit)(?:\s+nama)?(?:\s+produk)?\s+(.+?)\s+(?:jadi|jd|menjadi|ke)\s+(.+)$/i
+      );
+      if (nameChangeMatch?.[1] && nameChangeMatch?.[2]) {
+        const oldName = nameChangeMatch[1].trim();
+        const newName = nameChangeMatch[2].trim();
+        if (oldName.toLowerCase() !== newName.toLowerCase()) {
+          return {
+            handled: true,
+            tool: "ubah_produk",
+            args: {
+              nama_produk: oldName,
+              nama_baru: newName,
+            },
+            score: topScore,
+            margin,
+          };
+        }
+      }
+    }
+
     return { handled: false, reason: "complex_or_incomplete_update", score: topScore };
   }
 
   if (topTool === "hapus_produk") {
-    const delMatch = norm.match(
-      /^(?:tolong\s+|coba\s+)?(?:hapus|buang|hilangkan)(?:\s+produk)?\s+(.+?)(?:\s+dari\s+katalog)?$/
+    const delMatch = rawMessage.trim().match(
+      /^(?:tolong\s+|coba\s+)?(?:hapus|apus|hps|buang|hilangkan)(?:\s+produk)?\s+(.+?)(?:\s+dari\s+katalog)?$/i
     );
     const namaProduk = delMatch?.[1]?.trim();
-    if (!namaProduk || ["produk", "ini", "itu", "semua"].includes(namaProduk)) {
+    if (!namaProduk || ["produk", "ini", "itu", "semua"].includes(namaProduk.toLowerCase())) {
       return { handled: false, reason: "ambiguous_delete_target", score: topScore };
     }
     return {

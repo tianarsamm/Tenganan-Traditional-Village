@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, strapiUploadFiles, StrapiError } from "@/lib/chatbot/strapi-user";
 import { matchProduct, type ProductLite } from "@/lib/chatbot/match";
+// Sesuaikan nama file import jika modul Gemini Anda berbeda nama
+import { interpretCommand, translateProduct } from "@/lib/chatbot/gemini";
 
 export const runtime = "nodejs";
 
@@ -40,7 +42,7 @@ function extractProductQuery(message: string): string {
 
 export async function POST(req: NextRequest) {
   try {
-    let jwt = await getAccessToken();
+    const jwt = await getAccessToken();
     if (!jwt) {
       return NextResponse.json(
         { kind: "auth_required", message: "Sesi Anda telah berakhir. Silakan login kembali." },
@@ -84,7 +86,9 @@ export async function POST(req: NextRequest) {
     }
 
     // Ambil profil keluarga aktif (atau keluarga binaan jika Petugas IT Desa)
+    let keluargaDocId = targetKeluargaDocId;
     let products: ProductWithMedia[] = [];
+
     if (targetKeluargaDocId) {
       const targetRes = await strapiFetch<{
         data?: { kategori?: ProductWithMedia[]; kategori_tenuns?: ProductWithMedia[] };
@@ -98,6 +102,7 @@ export async function POST(req: NextRequest) {
     } else {
       const meRes = await strapiFetch<KeluargaMeResponse>("/api/keluarga-tenuns/me", jwt);
       const root = meRes?.data ?? meRes;
+      keluargaDocId = root?.documentId ?? "";
       products = Array.isArray(root?.kategori)
         ? root.kategori
         : Array.isArray(root?.kategori_tenuns)
@@ -105,14 +110,88 @@ export async function POST(req: NextRequest) {
         : [];
     }
 
+    // 1. Jika ada pesan teks menyertai upload gambar, tafsirkan maksudnya lewat Gemini
+    if (message) {
+      const intent = await interpretCommand(message, [], true);
+
+      if (intent.kind === "error") {
+        return NextResponse.json({ kind: "error", message: intent.message }, { status: 400 });
+      }
+
+      if (intent.kind === "multi") {
+        return NextResponse.json({
+          kind: "text",
+          message:
+            "Maaf, supaya tidak keliru saya hanya bisa memproses satu produk dalam satu waktu. Mau yang mana dulu yang kita kerjakan?",
+        });
+      }
+
+      // Gemini butuh klarifikasi (misal: user tulis "tambah produk Tenun Single Ikat" tapi belum sebut harga)
+      if (intent.kind === "text") {
+        return NextResponse.json({ kind: "text", message: intent.text });
+      }
+
+      // SKENARIO A: Membuat produk BARU lengkap dengan foto yang diunggah
+      if (intent.kind === "call" && intent.name === "tambah_produk") {
+        const nama = String(intent.args.nama ?? "").trim();
+        const harga = Number(intent.args.harga ?? 0);
+        const deskripsi = intent.args.deskripsi ? String(intent.args.deskripsi).trim() : "";
+
+        if (!nama || !harga || harga <= 0) {
+          return NextResponse.json({
+            kind: "text",
+            message: "Boleh sebutkan nama produk dan harganya agar saya bisa langsung menyimpannya bersama foto ini?",
+          });
+        }
+
+        const dup = matchProduct(nama, products);
+        if (dup.status === "found") {
+          return NextResponse.json({
+            kind: "text",
+            message: `Produk "${dup.product.nama_id}" sudah ada di katalog. Jika ingin menambahkan foto ke produk tersebut, cukup ketik: "tambahkan gambar ini ke ${dup.product.nama_id}".`,
+          });
+        }
+
+        // Upload file gambar ke Strapi Media Library
+        const uploadedIds = await strapiUploadFiles(rawFiles, jwt);
+
+        // Terjemahkan nama & deskripsi ID -> EN
+        const trans = await translateProduct({ nama, deskripsi });
+        const namaEn = trans.ok ? trans.data.nama_en : nama;
+        const deskripsiEn = trans.ok ? trans.data.deskripsi_en : deskripsi;
+
+        // Simpan produk baru ke Strapi beserta media gambarnya
+        await strapiFetch("/api/kategori-tenuns", jwt, {
+          method: "POST",
+          body: JSON.stringify({
+            data: {
+              nama_id: nama,
+              nama_en: namaEn,
+              harga,
+              deskripsi_id: deskripsi,
+              deskripsi_en: deskripsiEn,
+              gambar: uploadedIds,
+              ...(keluargaDocId ? { keluarga_tenun: keluargaDocId } : {}),
+            },
+          }),
+        });
+
+        return NextResponse.json({
+          kind: "executed",
+          message: `Produk "${nama}" (Rp ${harga.toLocaleString("id-ID")}) beserta ${uploadedIds.length} foto berhasil ditambahkan ke katalog.`,
+        });
+      }
+    }
+
+    // 2. SKENARIO B: Menautkan foto ke produk yang SUDAH ADA di katalog
     if (products.length === 0) {
       return NextResponse.json({
         kind: "text",
-        message: "Katalog belum memiliki produk. Tambahkan produk terlebih dahulu lewat chat sebelum mengunggah foto.",
+        message:
+          'Katalog belum memiliki produk. Untuk menambah produk baru sekaligus foto, tulis misalnya: "Tambah Selendang Single Ikat harga 2 juta deskripsi tenun asli Tenganan".',
       });
     }
 
-    // Tentukan produk target: jika hanya 1 produk & pesan kosong, langsung pilih; selain itu cocokkan nama
     let targetProduct: ProductWithMedia | undefined;
     const queryName = extractProductQuery(message);
 
@@ -122,21 +201,21 @@ export async function POST(req: NextRequest) {
       const daftar = products.map((p, i) => `${i + 1}. ${p.nama_id}`).join("\n");
       return NextResponse.json({
         kind: "text",
-        message: `Sebutkan nama produk tujuan foto ini. Contoh: "Upload foto untuk ${products[0].nama_id}".\n\nDaftar produk:\n${daftar}`,
+        message: `Foto ini ingin ditambahkan ke produk yang mana? Atau sertakan nama & harga jika ingin membuat produk baru.\n\nDaftar produk saat ini:\n${daftar}`,
       });
     } else {
       const m = matchProduct(queryName, products);
       if (m.status === "not_found") {
         return NextResponse.json({
           kind: "text",
-          message: `Produk "${queryName}" tidak ditemukan di katalog. Pastikan nama produk sesuai daftar.`,
+          message: `Produk "${queryName}" belum ada di katalog. Pastikan namanya sesuai daftar, atau sertakan harga jika ingin membuatnya sebagai produk baru.`,
         });
       }
       if (m.status !== "found") {
         const list = m.candidates.map((c, i) => `${i + 1}. ${c.nama_id}`).join("\n");
         return NextResponse.json({
           kind: "text",
-          message: `Ada beberapa produk yang mirip. Tulis ulang perintah dengan nama lengkap produk:\n${list}`,
+          message: `Ada beberapa produk yang mirip nih. Boleh tulis nama lengkap produk yang dimaksud?\n${list}`,
         });
       }
       targetProduct = products.find((p) => p.documentId === m.product.documentId);
@@ -146,10 +225,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ kind: "error", message: "ID produk tidak valid." }, { status: 400 });
     }
 
-    // 1. Unggah file ke Strapi Media Library (/api/upload)
+    // Unggah file ke Strapi Media Library (/api/upload)
     const uploadedIds = await strapiUploadFiles(rawFiles, jwt);
 
-    // 2. Gabungkan dengan gambar lama kecuali diminta ganti ("replace=true")
+    // Gabungkan dengan gambar lama kecuali diminta ganti ("replace=true")
     const existingIds = replaceExisting
       ? []
       : Array.isArray(targetProduct.gambar)
@@ -160,7 +239,7 @@ export async function POST(req: NextRequest) {
 
     const finalMediaIds = [...existingIds, ...uploadedIds];
 
-    // 3. Tautkan media ke produk di Strapi
+    // Tautkan media ke produk di Strapi
     await strapiFetch(`/api/kategori-tenuns/${targetProduct.documentId}`, jwt, {
       method: "PUT",
       body: JSON.stringify({
