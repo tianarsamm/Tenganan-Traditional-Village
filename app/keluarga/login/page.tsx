@@ -38,8 +38,9 @@ export default function LoginKeluargaPage() {
       <div className="pointer-events-none absolute -right-32 -top-32 h-80 w-80 rounded-full border-[28px] border-(--color-terracotta)/10 sm:h-[28rem] sm:w-[28rem]" />
       <div className="pointer-events-none absolute -bottom-40 -left-36 h-96 w-96 rounded-full bg-(--color-dark)/[0.035]" />
 
-      <div className="relative mx-auto grid w-full max-w-5xl overflow-hidden border border-(--color-dark)/10 bg-(--color-card) shadow-2xl shadow-(--color-dark)/10 md:grid-cols-[0.9fr_1.1fr]">
-        <div className="relative flex min-h-64 flex-col justify-between overflow-hidden bg-(--color-dark) px-7 py-8 text-white sm:px-10 md:min-h-[34rem] md:px-12 md:py-10">
+      <div className="relative mx-auto grid w-full max-w-md overflow-hidden border border-(--color-dark)/10 bg-(--color-card) shadow-2xl shadow-(--color-dark)/10 md:max-w-5xl md:grid-cols-[0.9fr_1.1fr]">
+        {/* Panel Kiri: Disembunyikan saat layar mengecil (hidden), muncul mulai ukuran md (md:flex) */}
+        <div className="relative hidden min-h-[34rem] flex-col justify-between overflow-hidden bg-(--color-dark) px-12 py-10 text-white md:flex">
           <div className="absolute -bottom-24 -right-24 h-64 w-64 rounded-full border-[20px] border-(--color-terracotta)/30" />
           <div className="relative">
             <Image
@@ -47,12 +48,12 @@ export default function LoginKeluargaPage() {
               alt="Logo Desa Adat Tenganan"
               width={76}
               height={76}
-              className="h-16 w-16 object-contain sm:h-20 sm:w-20"
+              className="h-20 w-20 object-contain"
             />
             <p className="mt-8 text-xs font-medium uppercase tracking-[0.28em] text-(--color-terracotta)">
               Ruang Keluarga Tenun
             </p>
-            <h1 className="mt-3 max-w-xs text-3xl font-bold leading-tight sm:text-4xl">
+            <h1 className="mt-3 max-w-xs text-4xl font-bold leading-tight">
               Rawat warisan, kenalkan karya.
             </h1>
           </div>
@@ -61,8 +62,20 @@ export default function LoginKeluargaPage() {
           </p>
         </div>
 
+        {/* Form Login */}
         <form onSubmit={handleSubmit} className="px-7 py-9 sm:px-12 sm:py-12 md:px-14">
           <div className="mb-9">
+            {/* Logo kecil khusus tampilan mobile (hilang saat md ke atas) */}
+            <div className="mb-5 md:hidden">
+              <Image
+                src="/logo.png"
+                alt="Logo Desa Adat Tenganan"
+                width={56}
+                height={56}
+                className="h-14 w-14 object-contain"
+              />
+            </div>
+
             <p className="text-sm font-medium uppercase tracking-[0.22em] text-(--color-terracotta)">
               Selamat datang
             </p>
@@ -127,13 +140,7 @@ export default function LoginKeluargaPage() {
                 </button>
               </div>
               <div className="mt-2.5 flex items-center justify-between text-xs text-(--color-text-muted)">
-                <span>Lupa sandi? Hubungi Petugas IT Desa.</span>
-                <Link
-                  href="/keluarga/lupa-password"
-                  className="text-sm text-(--color-text-muted) transition-colors hover:text-(--color-terracotta)"
-                >
-                  Reset via email
-                </Link>
+                <span>Lupa sandi? Mohon Menghubungi Petugas IT Desa.</span>
               </div>
             </div>
           </div>
@@ -159,18 +166,6 @@ export default function LoginKeluargaPage() {
           >
             Kembali ke halaman utama
           </button>
-
-          <div className="mt-6 border-t border-(--color-dark)/10 pt-5 text-center text-sm text-(--color-text-muted)">
-            <p>
-              Belum punya akun?{' '}
-              <Link
-                href="/keluarga/daftar"
-                className="font-medium text-(--color-terracotta) hover:underline"
-              >
-                Daftarkan keluarga Anda
-              </Link>
-            </p>
-          </div>
         </form>
       </div>
     </main>
