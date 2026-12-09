@@ -140,7 +140,7 @@ export default function LoginKeluargaPage() {
                 </button>
               </div>
               <div className="mt-2.5 flex items-center justify-between text-xs text-(--color-text-muted)">
-                <span>Lupa sandi? Mohon Menghubungi Petugas IT Desa.</span>
+                <span>Lupa kata sandi? Mohon Menghubungi Petugas IT Desa.</span>
               </div>
             </div>
           </div>
