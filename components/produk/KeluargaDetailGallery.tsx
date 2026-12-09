@@ -14,8 +14,12 @@ interface KeluargaDetailGalleryProps {
 
 export default function KeluargaDetailGallery({ keluarga }: KeluargaDetailGalleryProps) {
   const { t, language } = useLanguage();
-  const [activeIndex, setActiveIndex] = useState(0);
-  const activeKategori = keluarga.kategori[activeIndex];
+  const [activeKategoriIndex, setActiveKategoriIndex] = useState(0);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+
+  const activeKategori = keluarga.kategori[activeKategoriIndex];
+  const images = activeKategori.gambar?.length ? activeKategori.gambar : ["/placeholder.png"];
+  const currentImage = images[activeImageIndex] ?? images[0];
 
   const namaKeluarga = localize(keluarga.namaKeluarga, language);
   const namaKategori = localize(activeKategori.nama, language);
@@ -26,43 +30,63 @@ export default function KeluargaDetailGallery({ keluarga }: KeluargaDetailGaller
     `Halo, saya tertarik dengan ${namaKategori} dari ${namaKeluarga}`
   );
 
-  const goPrev = () => {
-    setActiveIndex((i) => (i === 0 ? keluarga.kategori.length - 1 : i - 1));
+  // Berpindah kategori/produk & reset indeks gambar ke 0
+  const handleSelectKategori = (index: number) => {
+    setActiveKategoriIndex(index);
+    setActiveImageIndex(0);
   };
 
-  const goNext = () => {
-    setActiveIndex((i) => (i === keluarga.kategori.length - 1 ? 0 : i + 1));
+  // Navigasi antar gambar dalam satu produk
+  const goPrevImage = () => {
+    setActiveImageIndex((i) => (i === 0 ? images.length - 1 : i - 1));
+  };
+
+  const goNextImage = () => {
+    setActiveImageIndex((i) => (i === images.length - 1 ? 0 : i + 1));
   };
 
   return (
     <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-[420px_minmax(0,1fr)] md:items-start md:gap-10">
       {/* Kolom gambar */}
       <div className="mx-auto w-full max-w-105 md:max-w-none">
-        <div key={activeIndex} className="animate-fade-in relative aspect-4/5 w-full overflow-hidden bg-(--color-cream)">
+        <div
+          key={`${activeKategoriIndex}-${activeImageIndex}`}
+          className="animate-fade-in relative aspect-4/5 w-full overflow-hidden bg-(--color-cream)"
+        >
           <Image
-            src={activeKategori.gambar[0]}
-            alt={namaKategori}
+            src={currentImage}
+            alt={`${namaKategori} - Foto ${activeImageIndex + 1}`}
             fill
             className="object-cover"
             priority
             sizes="(max-width: 768px) 100vw, 420px"
           />
 
-          {keluarga.kategori.length > 1 && (
+          {/* Indikator jumlah foto jika gambar > 1 */}
+          {images.length > 1 && (
+            <span className="absolute bottom-3 right-3 rounded-full bg-black/55 px-2.5 py-1 text-xs font-medium text-white">
+              {activeImageIndex + 1} / {images.length}
+            </span>
+          )}
+
+          {/* Tombol slide antar gambar produk */}
+          {images.length > 1 && (
             <>
               <button
-                onClick={goPrev}
-                aria-label="Kategori sebelumnya"
-                className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/50 text-(--color-text) shadow-md transition-colors hover:bg-white"
+                type="button"
+                onClick={goPrevImage}
+                aria-label="Foto sebelumnya"
+                className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/70 text-(--color-text) shadow-md transition-colors hover:bg-white"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
               <button
-                onClick={goNext}
-                aria-label="Kategori selanjutnya"
-                className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/50 text-(--color-text) shadow-md transition-colors hover:bg-white"
+                type="button"
+                onClick={goNextImage}
+                aria-label="Foto selanjutnya"
+                className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/70 text-(--color-text) shadow-md transition-colors hover:bg-white"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M9 18l6-6-6-6" strokeLinecap="round" strokeLinejoin="round" />
@@ -72,29 +96,70 @@ export default function KeluargaDetailGallery({ keluarga }: KeluargaDetailGaller
           )}
         </div>
 
-        {/* Thumbnail per kategori */}
-        <div className="mt-4 grid grid-cols-4 gap-3">
-          {keluarga.kategori.map((k, index) => (
-            <button
-              key={k.id}
-              onClick={() => setActiveIndex(index)}
-              className={`group relative aspect-square overflow-hidden border-2 transition-colors ${
-                activeIndex === index
-                  ? "border-(--color-terracotta)"
-                  : "border-transparent opacity-70 hover:opacity-100"
-              }`}
-            >
-              <Image src={k.gambar[0]} alt={localize(k.nama, language)} fill className="object-cover" sizes="120px" />
-              <span className="absolute inset-x-0 bottom-0 truncate bg-black/50 px-1 py-0.5 text-center text-[10px] font-medium text-white">
-                {localize(k.nama, language)}
-              </span>
-            </button>
-          ))}
-        </div>
+        {/* Thumbnail galeri foto milik produk yang sedang aktif (muncul jika foto > 1) */}
+        {images.length > 1 && (
+          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+            {images.map((imgUrl, idx) => (
+              <button
+                key={`${imgUrl}-${idx}`}
+                type="button"
+                onClick={() => setActiveImageIndex(idx)}
+                aria-label={`Lihat foto ${idx + 1}`}
+                className={`relative h-16 w-16 shrink-0 overflow-hidden border-2 transition-all ${
+                  activeImageIndex === idx
+                    ? "border-(--color-terracotta) opacity-100"
+                    : "border-transparent opacity-60 hover:opacity-100"
+                }`}
+              >
+                <Image
+                  src={imgUrl}
+                  alt={`${namaKategori} thumbnail ${idx + 1}`}
+                  fill
+                  className="object-cover"
+                  sizes="64px"
+                />
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Pilihan Kategori / Produk Keluarga */}
+        {keluarga.kategori.length > 1 && (
+          <div className="mt-5">
+            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-(--color-text-muted)">
+              Koleksi Lainnya ({keluarga.kategori.length})
+            </p>
+            <div className="grid grid-cols-4 gap-3">
+              {keluarga.kategori.map((k, index) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  onClick={() => handleSelectKategori(index)}
+                  className={`group relative aspect-square overflow-hidden border-2 transition-colors ${
+                    activeKategoriIndex === index
+                      ? "border-(--color-terracotta)"
+                      : "border-transparent opacity-70 hover:opacity-100"
+                  }`}
+                >
+                  <Image
+                    src={k.gambar[0]}
+                    alt={localize(k.nama, language)}
+                    fill
+                    className="object-cover"
+                    sizes="120px"
+                  />
+                  <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-center text-[10px] font-medium text-white">
+                    {localize(k.nama, language)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Kolom info */}
-      <div key={`info-${activeIndex}`} className="animate-fade-in md:pt-2">
+      <div key={`info-${activeKategoriIndex}`} className="animate-fade-in md:pt-2">
         <div className="flex items-center justify-between gap-4">
           <span className="text-sm font-medium uppercase tracking-widest text-(--color-terracotta)">
             {namaKeluarga}
