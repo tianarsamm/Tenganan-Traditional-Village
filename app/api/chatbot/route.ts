@@ -19,12 +19,20 @@ export const runtime = "nodejs";
 
 type KeluargaMeResponse = {
   documentId?: string;
+  nama?: string;
   nama_keluarga?: string;
+  nama_perajin?: string;
+  slug?: string;
+  user?: { username?: string };
   kategori?: ProductLite[];
   kategori_tenuns?: ProductLite[];
   data?: {
     documentId?: string;
+    nama?: string;
     nama_keluarga?: string;
+    nama_perajin?: string;
+    slug?: string;
+    user?: { username?: string };
     kategori?: ProductLite[];
     kategori_tenuns?: ProductLite[];
   };
@@ -57,11 +65,15 @@ async function fetchKeluargaProfile(
     const raw = await strapiFetch<{
       data?: {
         documentId?: string;
+        nama?: string;
         nama_keluarga?: string;
+        nama_perajin?: string;
+        slug?: string;
+        user?: { username?: string };
         kategori?: ProductLite[];
         kategori_tenuns?: ProductLite[];
       };
-    }>(`/api/keluarga-tenuns/${targetKeluargaDocId}?populate=kategori`, jwt);
+    }>(`/api/keluarga-tenuns/${targetKeluargaDocId}?populate[0]=kategori&populate[1]=user`, jwt);
     const root = raw?.data;
     if (!root?.documentId) {
       throw new StrapiError(404, "Keluarga binaan tidak ditemukan.");
@@ -71,14 +83,21 @@ async function fetchKeluargaProfile(
       : Array.isArray(root.kategori_tenuns)
       ? root.kategori_tenuns
       : [];
+    const label =
+      root.user?.username ||
+      root.nama ||
+      root.nama_keluarga ||
+      root.nama_perajin ||
+      root.slug ||
+      root.documentId;
     return {
       keluargaDocId: root.documentId,
-      namaKeluarga: root.nama_keluarga || root.documentId,
+      namaKeluarga: label,
       products,
     };
   }
 
-  const raw = await strapiFetch<KeluargaMeResponse>("/api/keluarga-tenuns/me", jwt);
+  const raw = await strapiFetch<KeluargaMeResponse>("/api/keluarga-tenuns/me?populate=user", jwt);
   const root = raw?.data ?? raw;
   const keluargaDocId = root?.documentId;
   if (!keluargaDocId) {
@@ -89,9 +108,16 @@ async function fetchKeluargaProfile(
     : Array.isArray(root?.kategori_tenuns)
     ? root.kategori_tenuns
     : [];
+  const label =
+    root?.user?.username ||
+    root?.nama ||
+    root?.nama_keluarga ||
+    root?.nama_perajin ||
+    root?.slug ||
+    keluargaDocId;
   return {
     keluargaDocId,
-    namaKeluarga: root?.nama_keluarga || keluargaDocId,
+    namaKeluarga: label,
     products,
   };
 }
