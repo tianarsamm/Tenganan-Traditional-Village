@@ -12,6 +12,7 @@ import {
   PENDING_TTL_SECONDS,
   type PendingPayload,
 } from "@/lib/chatbot/pending";
+import { logChatbotInteraction, type ChatbotSumberProses } from "@/lib/strapi";
 import type { ProductLite } from "@/lib/chatbot/match";
 
 export const runtime = "nodejs";
@@ -49,11 +50,17 @@ async function fetchKeluargaProfile(
   targetKeluargaDocId?: string
 ): Promise<{
   keluargaDocId: string;
+  namaKeluarga: string;
   products: ProductLite[];
 }> {
   if (targetKeluargaDocId) {
     const raw = await strapiFetch<{
-      data?: { documentId?: string; kategori?: ProductLite[]; kategori_tenuns?: ProductLite[] };
+      data?: {
+        documentId?: string;
+        nama_keluarga?: string;
+        kategori?: ProductLite[];
+        kategori_tenuns?: ProductLite[];
+      };
     }>(`/api/keluarga-tenuns/${targetKeluargaDocId}?populate=kategori`, jwt);
     const root = raw?.data;
     if (!root?.documentId) {
@@ -64,7 +71,11 @@ async function fetchKeluargaProfile(
       : Array.isArray(root.kategori_tenuns)
       ? root.kategori_tenuns
       : [];
-    return { keluargaDocId: root.documentId, products };
+    return {
+      keluargaDocId: root.documentId,
+      namaKeluarga: root.nama_keluarga || root.documentId,
+      products,
+    };
   }
 
   const raw = await strapiFetch<KeluargaMeResponse>("/api/keluarga-tenuns/me", jwt);
@@ -78,7 +89,11 @@ async function fetchKeluargaProfile(
     : Array.isArray(root?.kategori_tenuns)
     ? root.kategori_tenuns
     : [];
-  return { keluargaDocId, products };
+  return {
+    keluargaDocId,
+    namaKeluarga: root?.nama_keluarga || keluargaDocId,
+    products,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -103,7 +118,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ kind: "error", message: "Pesan tidak boleh kosong." }, { status: 400 });
     }
 
-    let profile: { keluargaDocId: string; products: ProductLite[] };
+    let profile: { keluargaDocId: string; namaKeluarga: string; products: ProductLite[] };
     try {
       profile = await fetchKeluargaProfile(jwt, targetKeluargaDocId || undefined);
     } catch (err) {
@@ -122,40 +137,70 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const actorLabel = targetKeluargaDocId
+      ? `IT_DESA -> ${profile.namaKeluarga}`
+      : profile.namaKeluarga;
+
     const store = await cookies();
     const existingToken = store.get(PENDING_COOKIE)?.value;
 
     // 3. Jika pengguna memilih salah satu opsi dari daftar pilihan ("choose") sebelumnya
     if (chosenDocumentId) {
       if (!existingToken) {
-        return NextResponse.json({
-          kind: "text",
-          message: "Pilihan sebelumnya sudah kedaluwarsa. Silakan ulangi perintah Anda.",
+        const msg = "Pilihan sebelumnya sudah kedaluwarsa. Silakan ulangi perintah Anda.";
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[PILIH_OPSI] documentId: ${chosenDocumentId}`,
+          intent_terdeteksi: "PILIH_PRODUK_EXPIRED",
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
         });
+        return NextResponse.json({ kind: "text", message: msg });
       }
 
       const opened = openPending(existingToken, profile.keluargaDocId);
       if (!opened.ok || opened.payload.kind !== "choose") {
-        const res = NextResponse.json({
-          kind: "text",
-          message: "Pilihan tidak valid atau sudah kedaluwarsa. Silakan ulangi perintah Anda.",
+        const msg = "Pilihan tidak valid atau sudah kedaluwarsa. Silakan ulangi perintah Anda.";
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[PILIH_OPSI] documentId: ${chosenDocumentId}`,
+          intent_terdeteksi: "PILIH_PRODUK_INVALID",
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
         });
+        const res = NextResponse.json({ kind: "text", message: msg });
         clearPendingCookie(res);
         return res;
       }
 
       const selected = opened.payload.options.find((o) => o.documentId === chosenDocumentId);
       if (!selected) {
-        return NextResponse.json({
-          kind: "text",
-          message: "Produk yang dipilih tidak ada dalam daftar pilihan sebelumnya.",
+        const msg = "Produk yang dipilih tidak ada dalam daftar pilihan sebelumnya.";
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[PILIH_OPSI] documentId: ${chosenDocumentId}`,
+          intent_terdeteksi: opened.payload.tool,
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
         });
+        return NextResponse.json({ kind: "text", message: msg });
       }
 
       const resolvedArgs = { ...opened.payload.args, nama_produk: selected.nama_id };
       const reval = validateCommand(opened.payload.tool, resolvedArgs, profile.products);
 
       if (!reval.ok || reval.kind !== "action") {
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[PILIH_OPSI] ${selected.nama_id} (${chosenDocumentId})`,
+          intent_terdeteksi: opened.payload.tool,
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: reval.message,
+          status_eksekusi: "DITOLAK",
+        });
         const res = NextResponse.json({ kind: "text", message: reval.message });
         clearPendingCookie(res);
         return res;
@@ -178,10 +223,16 @@ export async function POST(req: NextRequest) {
             deskripsi: reval.action.params.deskripsi_baru,
           });
           if (!tr.ok) {
-            const res = NextResponse.json({
-              kind: "text",
-              message: `Perubahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`,
+            const msg = `Perubahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`;
+            logChatbotInteraction({
+              username: actorLabel,
+              input_user: `[PILIH_OPSI] ${selected.nama_id}`,
+              intent_terdeteksi: "ubah_produk",
+              sumber_proses: "USER_CONFIRMATION",
+              respons_chatbot: msg,
+              status_eksekusi: "DITOLAK",
             });
+            const res = NextResponse.json({ kind: "text", message: msg });
             clearPendingCookie(res);
             return res;
           }
@@ -197,10 +248,20 @@ export async function POST(req: NextRequest) {
           ...(terjemahan ? { terjemahan } : {}),
         };
       } else {
-        const res = NextResponse.json({ kind: "error", message: "Aksi pilihan tidak valid." });
+        const msg = "Aksi pilihan tidak valid.";
+        const res = NextResponse.json({ kind: "error", message: msg });
         clearPendingCookie(res);
         return res;
       }
+
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: `[PILIH_OPSI] ${selected.nama_id}`,
+        intent_terdeteksi: payload.tool,
+        sumber_proses: "USER_CONFIRMATION",
+        respons_chatbot: payload.summary,
+        status_eksekusi: "MENUNGGU_KONFIRMASI",
+      });
 
       const { token } = sealPending(payload, profile.keluargaDocId);
       const res = NextResponse.json({
@@ -217,20 +278,49 @@ export async function POST(req: NextRequest) {
     const local = classifyLocal(message);
     let chosenTool = local.handled ? local.tool : undefined;
     let chosenArgs = local.handled ? local.args : undefined;
+    let sumberProses: ChatbotSumberProses = "LOCAL_CLASSIFIER";
+
+    // Deteksi jika ditahan langsung oleh Security Guard lokal
+    if (local.handled && "blocked" in local && local.blocked) {
+      sumberProses = "SECURITY_GUARD";
+    }
 
     // 5. Bila lokal ragu / tidak menangani, panggil Gemini function calling
     if (!local.handled) {
+      sumberProses = "GEMINI_API";
       const llm = await interpretCommand(message, history);
       if (llm.kind === "error") {
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: message,
+          intent_terdeteksi: "LLM_ERROR",
+          sumber_proses: "GEMINI_API",
+          respons_chatbot: llm.message,
+          status_eksekusi: "DITOLAK",
+        });
         return NextResponse.json({ kind: "text", message: llm.message }, { status: 502 });
       }
       if (llm.kind === "multi") {
-        return NextResponse.json({
-          kind: "text",
-          message: "Mohon berikan satu perintah saja dalam satu waktu agar tidak terjadi kesalahan.",
+        const msg = "Mohon berikan satu perintah saja dalam satu waktu agar tidak terjadi kesalahan.";
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: message,
+          intent_terdeteksi: "MULTI_COMMAND_REJECT",
+          sumber_proses: "GEMINI_API",
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
         });
+        return NextResponse.json({ kind: "text", message: msg });
       }
       if (llm.kind === "text") {
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: message,
+          intent_terdeteksi: "PERCAKAPAN_UMUM",
+          sumber_proses: "GEMINI_API",
+          respons_chatbot: llm.text,
+          status_eksekusi: "BERHASIL",
+        });
         return NextResponse.json({ kind: "text", message: llm.text });
       }
       chosenTool = llm.name;
@@ -247,6 +337,15 @@ export async function POST(req: NextRequest) {
             validation.items.map((p, i) => `${i + 1}. ${p.nama_id} — ${formatRupiah(p.harga)}`).join("\n")
           : validation.message;
 
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: message,
+        intent_terdeteksi: chosenTool || "lihat_produk",
+        sumber_proses: sumberProses,
+        respons_chatbot: formattedList,
+        status_eksekusi: "BERHASIL",
+      });
+
       const res = NextResponse.json({
         kind: "list",
         message: formattedList,
@@ -257,6 +356,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (!validation.ok && validation.kind === "invalid") {
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: message,
+        intent_terdeteksi: chosenTool || "INVALID_COMMAND",
+        sumber_proses: sumberProses,
+        respons_chatbot: validation.message,
+        status_eksekusi: "DITOLAK",
+      });
       return NextResponse.json({ kind: "text", message: validation.message });
     }
 
@@ -267,6 +374,16 @@ export async function POST(req: NextRequest) {
         args: chosenArgs ?? {},
         options: validation.options.map((o) => ({ documentId: o.documentId, nama_id: o.nama_id })),
       };
+      const pilihanTeks = validation.options.map((o) => o.nama_id).join(", ");
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: message,
+        intent_terdeteksi: chosenTool!,
+        sumber_proses: sumberProses,
+        respons_chatbot: `${validation.message} (Opsi: ${pilihanTeks})`,
+        status_eksekusi: "PERLU_KLARIFIKASI",
+      });
+
       const { token } = sealPending(choosePayload, profile.keluargaDocId);
       const res = NextResponse.json({
         kind: "choose",
@@ -288,10 +405,16 @@ export async function POST(req: NextRequest) {
       });
 
       if (!tr.ok) {
-        return NextResponse.json({
-          kind: "text",
-          message: `Penambahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`,
+        const msg = `Penambahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`;
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: message,
+          intent_terdeteksi: "tambah_produk",
+          sumber_proses: sumberProses,
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
         });
+        return NextResponse.json({ kind: "text", message: msg });
       }
 
       pendingPayload = {
@@ -309,10 +432,16 @@ export async function POST(req: NextRequest) {
           deskripsi: action.params.deskripsi_baru,
         });
         if (!tr.ok) {
-          return NextResponse.json({
-            kind: "text",
-            message: `Perubahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`,
+          const msg = `Perubahan produk dibatalkan karena gagal menerjemahkan ke bahasa Inggris (${tr.message}). Silakan coba lagi.`;
+          logChatbotInteraction({
+            username: actorLabel,
+            input_user: message,
+            intent_terdeteksi: "ubah_produk",
+            sumber_proses: sumberProses,
+            respons_chatbot: msg,
+            status_eksekusi: "DITOLAK",
           });
+          return NextResponse.json({ kind: "text", message: msg });
         }
         terjemahan = tr.data;
       }
@@ -334,6 +463,15 @@ export async function POST(req: NextRequest) {
         summary: action.summary,
       };
     }
+
+    logChatbotInteraction({
+      username: actorLabel,
+      input_user: message,
+      intent_terdeteksi: pendingPayload.tool,
+      sumber_proses: sumberProses,
+      respons_chatbot: pendingPayload.summary,
+      status_eksekusi: "MENUNGGU_KONFIRMASI",
+    });
 
     const { token } = sealPending(pendingPayload, profile.keluargaDocId);
     const res = NextResponse.json({

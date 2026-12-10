@@ -4,16 +4,19 @@ import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, StrapiError } from "@/lib/chatbot/strapi-user";
 import { openPending, PENDING_COOKIE } from "@/lib/chatbot/pending";
 import { validateCommand } from "@/lib/chatbot/validate";
+import { logChatbotInteraction } from "@/lib/strapi";
 import type { ProductLite } from "@/lib/chatbot/match";
 
 export const runtime = "nodejs";
 
 type KeluargaMeResponse = {
   documentId?: string;
+  nama_keluarga?: string;
   kategori?: ProductLite[];
   kategori_tenuns?: ProductLite[];
   data?: {
     documentId?: string;
+    nama_keluarga?: string;
     kategori?: ProductLite[];
     kategori_tenuns?: ProductLite[];
   };
@@ -35,11 +38,17 @@ async function fetchKeluargaProfile(
   targetKeluargaDocId?: string
 ): Promise<{
   keluargaDocId: string;
+  namaKeluarga: string;
   products: ProductLite[];
 }> {
   if (targetKeluargaDocId) {
     const raw = await strapiFetch<{
-      data?: { documentId?: string; kategori?: ProductLite[]; kategori_tenuns?: ProductLite[] };
+      data?: {
+        documentId?: string;
+        nama_keluarga?: string;
+        kategori?: ProductLite[];
+        kategori_tenuns?: ProductLite[];
+      };
     }>(`/api/keluarga-tenuns/${targetKeluargaDocId}?populate=kategori`, jwt);
     const root = raw?.data;
     if (!root?.documentId) {
@@ -50,7 +59,11 @@ async function fetchKeluargaProfile(
       : Array.isArray(root.kategori_tenuns)
       ? root.kategori_tenuns
       : [];
-    return { keluargaDocId: root.documentId, products };
+    return {
+      keluargaDocId: root.documentId,
+      namaKeluarga: root.nama_keluarga || root.documentId,
+      products,
+    };
   }
 
   const raw = await strapiFetch<KeluargaMeResponse>("/api/keluarga-tenuns/me", jwt);
@@ -64,7 +77,11 @@ async function fetchKeluargaProfile(
     : Array.isArray(root?.kategori_tenuns)
     ? root.kategori_tenuns
     : [];
-  return { keluargaDocId, products };
+  return {
+    keluargaDocId,
+    namaKeluarga: root?.nama_keluarga || keluargaDocId,
+    products,
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -79,9 +96,18 @@ export async function POST(req: NextRequest) {
 
     // Jika pengguna menekan "Batal" / "Tidak"
     if (!approved) {
+      const msg = "Perintah dibatalkan. Tidak ada perubahan pada katalog Anda.";
+      logChatbotInteraction({
+        username: targetKeluargaDocId || "USER_SESSION",
+        input_user: "[TOMBOL_BATAL]",
+        intent_terdeteksi: "BATAL_KONFIRMASI",
+        sumber_proses: "USER_CONFIRMATION",
+        respons_chatbot: msg,
+        status_eksekusi: "DIBATALKAN",
+      });
       const res = NextResponse.json({
         kind: "cancelled",
-        message: "Perintah dibatalkan. Tidak ada perubahan pada katalog Anda.",
+        message: msg,
       });
       clearPendingCookie(res);
       return res;
@@ -107,7 +133,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Ambil data keluarga (atau keluarga binaan) terkini dari Strapi untuk verifikasi & re-validasi
-    let profile: { keluargaDocId: string; products: ProductLite[] };
+    let profile: { keluargaDocId: string; namaKeluarga: string; products: ProductLite[] };
     try {
       profile = await fetchKeluargaProfile(jwt, targetKeluargaDocId || undefined);
     } catch (err) {
@@ -126,7 +152,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { keluargaDocId, products: currentProducts } = profile;
+    const { keluargaDocId, namaKeluarga, products: currentProducts } = profile;
+    const actorLabel = targetKeluargaDocId ? `IT_DESA -> ${namaKeluarga}` : namaKeluarga;
 
     // 3. Buka dan verifikasi token AES-256-GCM (integritas, masa berlaku, kepemilikan)
     const opened = openPending(token, keluargaDocId);
@@ -137,6 +164,14 @@ export async function POST(req: NextRequest) {
           : opened.reason === "wrong_owner"
           ? "Token konfirmasi bukan milik keluarga yang sedang dipilih."
           : "Token konfirmasi tidak valid atau rusak.";
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: "[TOMBOL_KONFIRMASI]",
+        intent_terdeteksi: "TOKEN_INVALID",
+        sumber_proses: "USER_CONFIRMATION",
+        respons_chatbot: msg,
+        status_eksekusi: "DITOLAK",
+      });
       const res = NextResponse.json({ kind: "invalid_token", message: msg }, { status: 400 });
       clearPendingCookie(res);
       return res;
@@ -154,15 +189,21 @@ export async function POST(req: NextRequest) {
     if (pending.tool === "tambah_produk") {
       const recheck = validateCommand("tambah_produk", pending.params, currentProducts);
       if (!recheck.ok) {
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[KONFIRMASI] ${pending.summary}`,
+          intent_terdeteksi: "tambah_produk",
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: recheck.message,
+          status_eksekusi: "DITOLAK",
+        });
         const res = NextResponse.json({ kind: "text", message: recheck.message }, { status: 409 });
         clearPendingCookie(res);
         return res;
       }
       if (!pending.terjemahan?.nama_en) {
-        const res = NextResponse.json(
-          { kind: "error", message: "Data terjemahan produk tidak lengkap. Silakan ulangi perintah." },
-          { status: 400 }
-        );
+        const msg = "Data terjemahan produk tidak lengkap. Silakan ulangi perintah.";
+        const res = NextResponse.json({ kind: "error", message: msg }, { status: 400 });
         clearPendingCookie(res);
         return res;
       }
@@ -181,10 +222,20 @@ export async function POST(req: NextRequest) {
         }),
       });
 
+      const successMsg = `Produk "${pending.params.nama}" berhasil ditambahkan ke katalog.`;
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: `[KONFIRMASI] ${pending.summary}`,
+        intent_terdeteksi: "tambah_produk",
+        sumber_proses: "USER_CONFIRMATION",
+        respons_chatbot: successMsg,
+        status_eksekusi: "BERHASIL",
+      });
+
       const res = NextResponse.json({
         kind: "executed",
         tool: "tambah_produk",
-        message: `Produk "${pending.params.nama}" berhasil ditambahkan ke katalog.`,
+        message: successMsg,
       });
       clearPendingCookie(res);
       return res;
@@ -194,10 +245,16 @@ export async function POST(req: NextRequest) {
       const targetDocId = pending.target?.documentId;
       const stillExists = currentProducts.find((p) => p.documentId === targetDocId);
       if (!targetDocId || !stillExists) {
-        const res = NextResponse.json(
-          { kind: "text", message: "Produk yang ingin diubah sudah tidak ditemukan di katalog." },
-          { status: 404 }
-        );
+        const msg = "Produk yang ingin diubah sudah tidak ditemukan di katalog.";
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[KONFIRMASI] ${pending.summary}`,
+          intent_terdeteksi: "ubah_produk",
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
+        });
+        const res = NextResponse.json({ kind: "text", message: msg }, { status: 404 });
         clearPendingCookie(res);
         return res;
       }
@@ -220,10 +277,20 @@ export async function POST(req: NextRequest) {
         body: JSON.stringify({ data: updateData }),
       });
 
+      const successMsg = `Perubahan pada produk "${stillExists.nama_id}" berhasil disimpan.`;
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: `[KONFIRMASI] ${pending.summary}`,
+        intent_terdeteksi: "ubah_produk",
+        sumber_proses: "USER_CONFIRMATION",
+        respons_chatbot: successMsg,
+        status_eksekusi: "BERHASIL",
+      });
+
       const res = NextResponse.json({
         kind: "executed",
         tool: "ubah_produk",
-        message: `Perubahan pada produk "${stillExists.nama_id}" berhasil disimpan.`,
+        message: successMsg,
       });
       clearPendingCookie(res);
       return res;
@@ -233,10 +300,16 @@ export async function POST(req: NextRequest) {
       const targetDocId = pending.target?.documentId;
       const stillExists = currentProducts.find((p) => p.documentId === targetDocId);
       if (!targetDocId || !stillExists) {
-        const res = NextResponse.json(
-          { kind: "text", message: "Produk tersebut sudah dihapus atau tidak ditemukan." },
-          { status: 404 }
-        );
+        const msg = "Produk tersebut sudah dihapus atau tidak ditemukan.";
+        logChatbotInteraction({
+          username: actorLabel,
+          input_user: `[KONFIRMASI] ${pending.summary}`,
+          intent_terdeteksi: "hapus_produk",
+          sumber_proses: "USER_CONFIRMATION",
+          respons_chatbot: msg,
+          status_eksekusi: "DITOLAK",
+        });
+        const res = NextResponse.json({ kind: "text", message: msg }, { status: 404 });
         clearPendingCookie(res);
         return res;
       }
@@ -245,10 +318,20 @@ export async function POST(req: NextRequest) {
         method: "DELETE",
       });
 
+      const successMsg = `Produk "${stillExists.nama_id}" berhasil dihapus dari katalog.`;
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: `[KONFIRMASI] ${pending.summary}`,
+        intent_terdeteksi: "hapus_produk",
+        sumber_proses: "USER_CONFIRMATION",
+        respons_chatbot: successMsg,
+        status_eksekusi: "BERHASIL",
+      });
+
       const res = NextResponse.json({
         kind: "executed",
         tool: "hapus_produk",
-        message: `Produk "${stillExists.nama_id}" berhasil dihapus dari katalog.`,
+        message: successMsg,
       });
       clearPendingCookie(res);
       return res;

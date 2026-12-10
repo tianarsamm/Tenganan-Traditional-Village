@@ -1,4 +1,3 @@
-
 const STRAPI_URL =
   process.env.NEXT_PUBLIC_STRAPI_URL || "http://localhost:1337";
 
@@ -25,3 +24,42 @@ export async function strapiFetch<T>(path: string): Promise<T> {
   return res.json();
 }
 
+export type ChatbotSumberProses =
+  | "SECURITY_GUARD"
+  | "LOCAL_CLASSIFIER"
+  | "GEMINI_API"
+  | "USER_CONFIRMATION";
+
+export type ChatbotStatusEksekusi =
+  | "MENUNGGU_KONFIRMASI"
+  | "BERHASIL"
+  | "DIBATALKAN"
+  | "DITOLAK"
+  | "PERLU_KLARIFIKASI";
+
+export interface ChatbotLogPayload {
+  username: string;
+  input_user: string;
+  intent_terdeteksi: string;
+  sumber_proses: ChatbotSumberProses;
+  respons_chatbot: string;
+  status_eksekusi: ChatbotStatusEksekusi;
+}
+
+export function logChatbotInteraction(payload: ChatbotLogPayload): void {
+  const token = process.env.STRAPI_API_TOKEN;
+  if (!token) return;
+
+  // Fire-and-forget agar tidak memperlambat respons ke layar perajin
+  fetch(`${STRAPI_URL}/api/chatbot-logs`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ data: payload }),
+    cache: "no-store",
+  }).catch((err) => {
+    console.error("[ChatbotLog] Gagal merekam interaksi:", err);
+  });
+}
