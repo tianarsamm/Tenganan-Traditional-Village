@@ -13,7 +13,8 @@ interface TourGuideCardProps {
 export default function TourGuideCard({ guide }: TourGuideCardProps) {
   const { t } = useLanguage();
   const hasWhatsapp = normalizeWaNumber(guide.nomorWa) !== "";
-  const waLink = buildWaLink(guide.nomorWa);
+  const message = `Halo ${guide.nama}, saya tertarik untuk menggunakan jasa Anda sebagai tour guide. Apakah saya bisa mendapatkan informasi lebih lanjut mengenai ketersediaan jadwal Anda?`;
+  const waLink = `${buildWaLink(guide.nomorWa)}?text=${encodeURIComponent(message)}`;
 
   return (
     <div className="group overflow-hidden border border-(--color-dark)/10 bg-(--color-card) p-3 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
