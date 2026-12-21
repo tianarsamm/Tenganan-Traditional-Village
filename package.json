@@ -10,6 +10,7 @@
     "chatbot:models": "node --env-file=.env.local scripts/list-models.mjs",
     "chatbot:ping": "node --env-file=.env.local scripts/ping-model.mjs",
     "chatbot:contract": "node --env-file=.env.local scripts/test-strapi-contract.mjs",
+    "chatbot:contract-r": "node --env-file=.env.local scripts/test-chatbot-contract.mjs",
     "chatbot:test-model": "tsx --env-file=.env.local scripts/test-model.ts",
     "chatbot:inspect-login": "node --env-file=.env.local scripts/inspect-login.mjs",
     "chatbot:test-classify": "tsx scripts/test-classify.ts",

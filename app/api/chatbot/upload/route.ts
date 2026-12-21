@@ -3,7 +3,7 @@ import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, strapiUploadFiles, StrapiError } from "@/lib/chatbot/strapi-user";
 import { matchProduct, type ProductLite } from "@/lib/chatbot/match";
 // Sesuaikan nama file import jika modul Gemini Anda berbeda nama
-import { interpretCommand, translateProduct } from "@/lib/chatbot/gemini";
+import { interpretCommand, translateProduct, MULTI_MESSAGE } from "@/lib/chatbot/gemini";
 
 export const runtime = "nodejs";
 
@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           kind: "text",
           message:
-            "Maaf, supaya tidak keliru saya hanya bisa memproses satu produk dalam satu waktu. Mau yang mana dulu yang kita kerjakan?",
+          MULTI_MESSAGE,
         });
       }
 
