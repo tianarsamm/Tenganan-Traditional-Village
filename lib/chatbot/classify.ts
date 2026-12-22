@@ -112,6 +112,32 @@ function tokenize(text: string): string[] {
     .filter((t) => t.length > 1);
 }
 
+/* ------------------------------------------------------------------ */
+/* Pembersihan nama produk hasil tangkapan regex                       */
+/* ------------------------------------------------------------------ */
+
+// Kata yang bukan nama produk. Bila hanya itu yang tertangkap, pengguna belum menyebut produknya.
+const GENERIC_NAMES = new Set(["produk", "produknya", "ini", "itu", "tersebut", "barang", "item", "semua", "nya"]);
+
+/** Membuang kata penghubung di awal ("pada", "di", "untuk", ...) dan penunjuk di akhir ("tersebut", "ini", "itu"). */
+function cleanName(raw: string): string {
+  let out = raw.trim();
+  let prev: string;
+  do {
+    prev = out;
+    out = out
+      .replace(/^(?:pada|di|untuk|yang|bernama)\s+/i, "")
+      .replace(/\s+(?:tersebut|itu|ini)$/i, "")
+      .trim();
+  } while (out !== prev);
+  return out;
+}
+
+function isGenericName(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return n.length === 0 || GENERIC_NAMES.has(n);
+}
+
 const ALL_DOCS: { tool: ToolName; tokens: string[] }[] = [];
 for (const [tool, samples] of Object.entries(TRAINING_CORPUS) as [ToolName, string[]][]) {
   for (const s of samples) {
@@ -192,26 +218,55 @@ export function detectSecurityGuard(rawMessage: string): SecurityGuardResult {
   return { blocked: false };
 }
 
+/* ------------------------------------------------------------------ */
+/* Parser harga                                                        */
+/* ------------------------------------------------------------------ */
+
+// Angka dengan pemisah ribuan titik ("20.000.000", "2.500.000,50") diprioritaskan,
+// lalu angka biasa dengan desimal ("2,5", "1.8"), diikuti satuan opsional.
+const PRICE_RE =
+  /(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(juta|jt|ribu|rb)?\b/g;
+
 export function parseIndonesianPrice(text: string): number | undefined {
   const norm = normalizeText(text);
-  const match = norm.match(/(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(juta|ribu|rb|jt)?\b/);
-  if (!match) return undefined;
 
-  const numStr = match[1];
-  const unit = match[2];
-
-  if (unit === "juta" || unit === "jt") {
-    const val = parseFloat(numStr.replace(",", "."));
-    return Number.isFinite(val) ? Math.round(val * 1_000_000) : undefined;
-  }
-  if (unit === "ribu" || unit === "rb") {
-    const val = parseFloat(numStr.replace(",", "."));
-    return Number.isFinite(val) ? Math.round(val * 1_000) : undefined;
+  // Cari harga setelah kata penanda ("harga", "rp"), atau setelah "jadi/menjadi"
+  // supaya angka lain di kalimat (misalnya ukuran) tidak terbaca sebagai harga.
+  let segment = norm;
+  const cue = norm.search(/\b(?:harga|rp)\b/);
+  if (cue >= 0) {
+    segment = norm.slice(cue);
+  } else {
+    const to = norm.search(/\b(?:jadi|menjadi)\b/);
+    if (to >= 0) segment = norm.slice(to);
   }
 
-  const digits = numStr.replace(/[.,]/g, "");
-  const val = parseInt(digits, 10);
-  return Number.isFinite(val) && val >= 1000 ? val : undefined;
+  PRICE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PRICE_RE.exec(segment)) !== null) {
+    const numStr = m[1];
+    const unit = m[2];
+
+    if (unit === "juta" || unit === "jt" || unit === "ribu" || unit === "rb") {
+      const factor = unit === "juta" || unit === "jt" ? 1_000_000 : 1_000;
+      const hasThousandDots = /^\d{1,3}(?:\.\d{3})+/.test(numStr);
+      const cleaned = hasThousandDots
+        ? numStr.replace(/\./g, "").replace(",", ".")
+        : numStr.replace(",", ".");
+      const val = parseFloat(cleaned);
+      if (Number.isFinite(val) && val > 0) return Math.round(val * factor);
+      continue;
+    }
+
+    const hasThousandDots = /^\d{1,3}(?:\.\d{3})+/.test(numStr);
+    const cleaned = hasThousandDots
+      ? numStr.replace(/\./g, "").replace(",", ".")
+      : numStr.replace(/[.,]/g, "");
+    const val = Math.round(parseFloat(cleaned));
+    if (Number.isFinite(val) && val >= 1000) return val;
+    // angka kecil tanpa satuan (misalnya "2" pada "kain 2 meter") bukan harga, lanjut cari
+  }
+  return undefined;
 }
 
 export function parsePendingCorrection(rawMessage: string): CorrectionResult {
@@ -323,8 +378,8 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
     const nameMatch = rawMessage.trim().match(
       /^(?:tolong\s+|coba\s+)?(?:tambah|tmbh|buat|masukkan|input)(?:\s+produk)?\s+(.+?)\s+(?:dengan\s+)?(?:harga|hrg)\b/i
     );
-    const nama = nameMatch?.[1]?.trim();
-    if (!nama || harga === undefined) {
+    const nama = nameMatch?.[1] ? cleanName(nameMatch[1]) : undefined;
+    if (!nama || isGenericName(nama) || harga === undefined) {
       return { handled: false, reason: "missing_required_params_for_create", score: topScore };
     }
     const descMatch = rawMessage.match(/\bdeskripsi\s+(.+)$/i);
@@ -349,17 +404,24 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
     const priceChangeMatch = cleanRaw.match(
       /^(?:tolong\s+|coba\s+)?(?:ubah|ubi|ganti|gnt|perbarui|edit)\s+(?:harga|hrg)(?:\s+produk)?\s+(.+?)\s+(?:jadi|jd|menjadi|ke)\b/i
     );
-    if (priceChangeMatch?.[1] && harga !== undefined) {
-      return {
-        handled: true,
-        tool: "ubah_produk",
-        args: {
-          nama_produk: priceChangeMatch[1].trim(),
-          harga,
-        },
-        score: topScore,
-        margin,
-      };
+    if (priceChangeMatch?.[1]) {
+      const nama = cleanName(priceChangeMatch[1]);
+      if (isGenericName(nama)) {
+        // Pengguna belum menyebut produk ("ubah harga produk menjadi 20 juta"): serahkan ke Gemini untuk bertanya.
+        return { handled: false, reason: "missing_product_name", score: topScore };
+      }
+      if (harga !== undefined) {
+        return {
+          handled: true,
+          tool: "ubah_produk",
+          args: {
+            nama_produk: nama,
+            harga,
+          },
+          score: topScore,
+          margin,
+        };
+      }
     }
 
     // 2. Ubah deskripsi: "ubah/tambah deskripsi [produk] X jadi/menjadi Y"
@@ -367,11 +429,15 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
       /^(?:tolong\s+|coba\s+)?(?:ubah|ubi|ganti|gnt|perbarui|edit|tambah|isi)\s+deskripsi(?:\s+produk)?\s+(.+?)\s+(?:jadi|jd|menjadi|ke|dengan)\s+(.+)$/i
     );
     if (descChangeMatch?.[1] && descChangeMatch?.[2]) {
+      const nama = cleanName(descChangeMatch[1]);
+      if (isGenericName(nama)) {
+        return { handled: false, reason: "missing_product_name", score: topScore };
+      }
       return {
         handled: true,
         tool: "ubah_produk",
         args: {
-          nama_produk: descChangeMatch[1].trim(),
+          nama_produk: nama,
           deskripsi_baru: descChangeMatch[2].trim(),
         },
         score: topScore,
@@ -387,8 +453,11 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
         /^(?:tolong\s+|coba\s+)?(?:ubah|ubi|ganti|gnt|perbarui|edit)(?:\s+nama)?(?:\s+produk)?\s+(.+?)\s+(?:jadi|jd|menjadi|ke)\s+(.+)$/i
       );
       if (nameChangeMatch?.[1] && nameChangeMatch?.[2]) {
-        const oldName = nameChangeMatch[1].trim();
+        const oldName = cleanName(nameChangeMatch[1]);
         const newName = nameChangeMatch[2].trim();
+        if (isGenericName(oldName)) {
+          return { handled: false, reason: "missing_product_name", score: topScore };
+        }
         if (oldName.toLowerCase() !== newName.toLowerCase()) {
           return {
             handled: true,
@@ -411,8 +480,8 @@ export function classifyLocal(rawMessage: string): LocalClassifyResult {
     const delMatch = rawMessage.trim().match(
       /^(?:tolong\s+|coba\s+)?(?:hapus|apus|hps|buang|hilangkan)(?:\s+produk)?\s+(.+?)(?:\s+dari\s+katalog)?$/i
     );
-    const namaProduk = delMatch?.[1]?.trim();
-    if (!namaProduk || ["produk", "ini", "itu", "semua"].includes(namaProduk.toLowerCase())) {
+    const namaProduk = delMatch?.[1] ? cleanName(delMatch[1]) : undefined;
+    if (!namaProduk || isGenericName(namaProduk)) {
       return { handled: false, reason: "ambiguous_delete_target", score: topScore };
     }
     return {

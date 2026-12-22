@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, StrapiError } from "@/lib/chatbot/strapi-user";
 import { classifyLocal } from "@/lib/chatbot/classify";
-import { interpretCommand, translateProduct, type HistoryItem } from "@/lib/chatbot/gemini";
+import { interpretCommand, translateProduct, MULTI_MESSAGE, type HistoryItem } from "@/lib/chatbot/gemini";
 import { validateCommand, formatRupiah } from "@/lib/chatbot/validate";
 import {
   sealPending,
@@ -327,7 +327,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ kind: "text", message: llm.message }, { status: 502 });
       }
       if (llm.kind === "multi") {
-        const msg = "Mohon berikan satu perintah saja dalam satu waktu agar tidak terjadi kesalahan.";
+        const msg = MULTI_MESSAGE;
         logChatbotInteraction({
           username: actorLabel,
           input_user: message,
