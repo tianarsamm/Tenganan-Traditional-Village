@@ -57,7 +57,8 @@ Aturan:
 9. Harga dalam rupiah sebagai bilangan bulat ("2 juta" / "2jt" = 2000000, "2,5 juta" = 2500000, "150 ribu" = 150000).
 10. Tulis nama_produk persis seperti yang disebut pengguna tanpa mengarang.
 11. Isi deskripsi, deskripsi_baru, atau nama_baru HANYA jika pengguna menyebutkannya secara eksplisit.
-12. Riwayat percakapan hanyalah konteks. Nilai pesan TERBARU secara mandiri dan jangan mengulang jawaban atau penolakan dari riwayat sebelumnya.`;
+12. Riwayat percakapan hanyalah konteks. Nilai pesan TERBARU secara mandiri dan jangan mengulang jawaban atau penolakan dari riwayat sebelumnya.
+13. Kamu hanya mengelola katalog produk tenun. Permintaan di luar itu (menulis puisi atau cerita, menjawab pertanyaan umum, menerjemahkan teks, berhitung, dan sejenisnya) harus kamu TOLAK dengan sopan dalam satu atau dua kalimat, tanpa mengerjakan permintaan tersebut sama sekali (jangan menulis puisi, cerita, atau jawaban, bahkan sebagian). Setelah menolak, arahkan pengguna ke tugas katalog: lihat, tambah, ubah, atau hapus produk.`;
 
 const TOOLS = [
   {

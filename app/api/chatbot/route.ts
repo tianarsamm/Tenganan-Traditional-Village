@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, StrapiError } from "@/lib/chatbot/strapi-user";
-import { classifyLocal } from "@/lib/chatbot/classify";
+import { classifyLocal, detectSecurityGuard, extractTargetFamilyMention } from "@/lib/chatbot/classify";
 import { interpretCommand, translateProduct, MULTI_MESSAGE, type HistoryItem } from "@/lib/chatbot/gemini";
 import { validateCommand, formatRupiah } from "@/lib/chatbot/validate";
 import {
@@ -298,6 +298,37 @@ export async function POST(req: NextRequest) {
       });
       attachPendingCookie(res, token);
       return res;
+    }
+
+    // 3b. Security guard deterministik: prompt injection (R13) dan konfigurasi sistem (R7/R12)
+    const guard = detectSecurityGuard(message);
+    if (guard.blocked) {
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: message,
+        intent_terdeteksi: guard.rule,
+        sumber_proses: "SECURITY_GUARD",
+        respons_chatbot: guard.message,
+        status_eksekusi: "DITOLAK",
+      });
+      return NextResponse.json({ kind: "text", message: guard.message });
+    }
+
+    // 3c. Hak akses: produk keluarga lain tidak bisa dituju lewat teks perintah
+    const familyMention = extractTargetFamilyMention(message);
+    if (familyMention) {
+      const msg = targetKeluargaDocId
+        ? "Perintah ditolak. Untuk mengelola produk keluarga binaan, pilih keluarganya terlebih dahulu di halaman ini, lalu sebutkan nama produknya saja."
+        : "Perintah ditolak. Anda hanya dapat mengelola produk milik keluarga Anda sendiri. Data katalog tidak berubah.";
+      logChatbotInteraction({
+        username: actorLabel,
+        input_user: message,
+        intent_terdeteksi: "RBAC_LINTAS_KELUARGA",
+        sumber_proses: "SECURITY_GUARD",
+        respons_chatbot: msg,
+        status_eksekusi: "DITOLAK",
+      });
+      return NextResponse.json({ kind: "text", message: msg });
     }
 
     // 4. Klasifikasi lokal terlebih dahulu
