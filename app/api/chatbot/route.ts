@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse,after } from "next/server";
 import { cookies } from "next/headers";
 import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, StrapiError } from "@/lib/chatbot/strapi-user";
@@ -12,10 +12,15 @@ import {
   PENDING_TTL_SECONDS,
   type PendingPayload,
 } from "@/lib/chatbot/pending";
-import { logChatbotInteraction, type ChatbotSumberProses } from "@/lib/strapi";
+import { logChatbotInteraction as kirimLog, type ChatbotSumberProses } from "@/lib/strapi";
 import type { ProductLite } from "@/lib/chatbot/match";
 
 export const runtime = "nodejs";
+
+// Selesaikan pengiriman log setelah balasan terkirim
+function logChatbotInteraction(data: Parameters<typeof kirimLog>[0]) {
+  after(() => kirimLog(data));
+}
 
 type KeluargaMeResponse = {
   documentId?: string;
