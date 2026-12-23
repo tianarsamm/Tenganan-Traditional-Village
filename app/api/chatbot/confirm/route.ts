@@ -1,11 +1,15 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { cookies } from "next/headers";
 import { getAccessToken } from "@/lib/chatbot/session";
 import { strapiFetch, StrapiError } from "@/lib/chatbot/strapi-user";
 import { openPending, PENDING_COOKIE } from "@/lib/chatbot/pending";
 import { validateCommand } from "@/lib/chatbot/validate";
-import { logChatbotInteraction } from "@/lib/strapi";
+import { logChatbotInteraction as kirimLog } from "@/lib/strapi";
 import type { ProductLite } from "@/lib/chatbot/match";
+
+function logChatbotInteraction(data: Parameters<typeof kirimLog>[0]) {
+  after(() => kirimLog(data));
+}
 
 export const runtime = "nodejs";
 

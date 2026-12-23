@@ -46,20 +46,27 @@ export interface ChatbotLogPayload {
   status_eksekusi: ChatbotStatusEksekusi;
 }
 
-export function logChatbotInteraction(payload: ChatbotLogPayload): void {
+export async function logChatbotInteraction(
+  payload: ChatbotLogPayload
+): Promise<void> {
   const token = process.env.STRAPI_API_TOKEN;
   if (!token) return;
 
-  // Fire-and-forget agar tidak memperlambat respons ke layar perajin
-  fetch(`${STRAPI_URL}/api/chatbot-logs`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ data: payload }),
-    cache: "no-store",
-  }).catch((err) => {
+  // Promise dikembalikan agar after() di route menunggu sampai log tersimpan
+  try {
+    const res = await fetch(`${STRAPI_URL}/api/chatbot-logs`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ data: payload }),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      console.error(`[ChatbotLog] Strapi menolak log: HTTP ${res.status}`);
+    }
+  } catch (err) {
     console.error("[ChatbotLog] Gagal merekam interaksi:", err);
-  });
+  }
 }
